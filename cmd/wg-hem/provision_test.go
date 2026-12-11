@@ -144,7 +144,7 @@ func newFakeHEM(t *testing.T) (*fakeHEM, *httptest.Server) {
 	// with every real appliance about the one relationship the client checks.
 	f.ifKID = descr.KID(f.ifPub[:])
 
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	srv := httptest.NewTLSServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv
 }
@@ -346,7 +346,7 @@ func TestProvisionWritesAnAuthenticatedTree(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	out, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.7/32",
 		"-dns", "10.0.0.1",
 		"-mtu", "1380",
@@ -484,7 +484,7 @@ func TestProvisionWrapsThePSKUnderSelfECDH(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	out, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.7/32",
 		"-psk", "generate",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=0.0.0.0/0",
@@ -574,7 +574,7 @@ func TestProvisionValidatesBeforeTouchingTheDevice(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"-hem", srv.URL, "-broker", srv.URL}, tc.args...)
+			args := append([]string{"-hem", srv.URL, "-broker", srv.URL, "-insecure"}, tc.args...)
 			_, err := runProvision(t, args...)
 			if err == nil {
 				t.Fatal("expected rejection")
@@ -612,7 +612,7 @@ func TestProvisionRemovesTheIdentityKeyItCouldNotFinish(t *testing.T) {
 	f.refuseImport = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
 	if err == nil {
@@ -634,7 +634,7 @@ func TestProvisionRefusesADeviceWithoutRawECDH(t *testing.T) {
 	f.noRawECDH = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
 	if !errors.Is(err, policy.ErrRawECDHRefused) {
@@ -658,7 +658,7 @@ func TestProvisionLeavesAReusedIdentityKeyAlone(t *testing.T) {
 	f.refuseImport = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-kid", f.ifKID,
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")

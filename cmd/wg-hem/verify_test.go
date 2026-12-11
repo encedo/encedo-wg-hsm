@@ -49,7 +49,7 @@ func runVerify(t *testing.T, args ...string) (stdout string, err error) {
 func provisionInto(t *testing.T, srv string, extra ...string) {
 	t.Helper()
 	args := append([]string{
-		"-hem", srv, "-broker", srv,
+		"-hem", srv, "-broker", srv, "-insecure",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey=" + peerKeyA + ",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24,keepalive=25,label=hq",
 		"-peer", "pubkey=" + peerKeyB + ",endpoint=vpn.example.com:51820,allowed-ips=0.0.0.0/0,label=backup",
@@ -63,7 +63,7 @@ func provisionInto(t *testing.T, srv string, extra ...string) {
 func provisionWithPSK(t *testing.T, srv string) {
 	t.Helper()
 	if _, err := runProvision(t,
-		"-hem", srv, "-broker", srv,
+		"-hem", srv, "-broker", srv, "-insecure",
 		"-address", "10.0.0.7/32",
 		"-psk", "generate",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=0.0.0.0/0,label=hq",
@@ -76,7 +76,7 @@ func TestVerifyReadsBackWhatProvisionWrote(t *testing.T) {
 	f, srv := newFakeHEM(t)
 	provisionInto(t, srv.URL)
 
-	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL)
+	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestVerifyReportsATamperedRecord(t *testing.T) {
 	// redirects traffic without touching any key.
 	tamperPeerAllowedIPs(t, f, 0, "0.0.0.0/0")
 
-	_, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL)
+	_, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err == nil {
 		t.Fatal("a widened AllowedIPs must not verify")
 	}
@@ -148,7 +148,7 @@ func TestVerifyRejectsAnAddedPeer(t *testing.T) {
 	f.peerKeys[peerKID(key)] = key
 	f.mu.Unlock()
 
-	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL)
+	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err != nil {
 		t.Fatalf("an unreferenced record must be ignored, not fatal: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestVerifyFailsWhenAReferencedPeerIsGone(t *testing.T) {
 	f.imported = f.imported[:1] // the interface record still references two
 	f.mu.Unlock()
 
-	_, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL)
+	_, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err == nil {
 		t.Fatal("a missing referenced peer must stop the check")
 	}
@@ -181,7 +181,7 @@ func TestVerifyWithPSK(t *testing.T) {
 	_, srv := newFakeHEM(t)
 	provisionWithPSK(t, srv.URL)
 
-	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL)
+	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestVerifyNeedsNoTokenWhenSearchIsOpen(t *testing.T) {
 	f.scopes = nil
 	f.mu.Unlock()
 
-	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL); err != nil {
+	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
 		t.Fatalf("verify: %v", err)
 	}
 
@@ -248,7 +248,7 @@ func TestVerifyAsksForASearchTokenWhenTheDeviceRefuses(t *testing.T) {
 	f.requireSearchToken = true
 	f.mu.Unlock()
 
-	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL); err != nil {
+	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
 		t.Fatalf("verify: %v", err)
 	}
 	f.mu.Lock()

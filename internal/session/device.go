@@ -21,9 +21,13 @@ import (
 // so everything here belongs to whoever faces the human, and the two things that
 // used to make it terminal-only are now supplied rather than assumed.
 type Device struct {
-	URL     string
-	Broker  string
-	Mobile  bool
+	URL    string
+	Broker string
+	Mobile bool
+
+	// ExpSecs is how long a session is asked to last. With the passphrase the
+	// token is issued for it; with the phone it is the period the Authenticator
+	// preselects (PhoneTTL), and the person approving may pick another.
 	ExpSecs int
 
 	// Insecure keeps TLS and drops only the check on the certificate: expired,
@@ -223,6 +227,7 @@ func (a *Auth) Token(ctx context.Context, scope string) (string, error) {
 				}
 				a.dev.say(fmt.Sprintf("Waiting for the phone - %d s left", left))
 			},
+			TTL: PhoneTTL(a.expSecs),
 		}
 		var tok string
 		var err error

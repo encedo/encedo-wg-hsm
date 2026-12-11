@@ -64,7 +64,7 @@ func TestPeerAddResealsTheTree(t *testing.T) {
 	before := len(storedRefs(t, f))
 
 	if _, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-peer", "pubkey="+peerKeyC+",endpoint=192.0.2.5:51820,allowed-ips=10.9.0.0/24,label=third",
 	); err != nil {
 		t.Fatalf("peer add: %v", err)
@@ -80,7 +80,7 @@ func TestPeerAddResealsTheTree(t *testing.T) {
 	}
 
 	// The whole tree is re-authenticated, so it must still verify.
-	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL); err != nil {
+	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
 		t.Fatalf("the tree does not verify after peer add: %v", err)
 	}
 }
@@ -90,7 +90,7 @@ func TestPeerAddFirstTakesPriority(t *testing.T) {
 	provisionInto(t, srv.URL)
 
 	if _, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-first",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-first",
 		"-peer", "pubkey="+peerKeyC+",endpoint=192.0.2.5:51820,allowed-ips=10.9.0.0/24,label=preferred",
 	); err != nil {
 		t.Fatalf("peer add: %v", err)
@@ -107,7 +107,7 @@ func TestPeerAddRejectsADuplicate(t *testing.T) {
 	provisionInto(t, srv.URL)
 
 	_, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-peer", "pubkey="+peerKeyA+",endpoint=192.0.2.5:51820,allowed-ips=10.9.0.0/24",
 	)
 	if err == nil {
@@ -123,7 +123,7 @@ func TestPeerRemoveKeepsTheImportedKeyByDefault(t *testing.T) {
 	provisionInto(t, srv.URL)
 
 	if _, err := runCmd(t, peerRemove, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-pubkey", peerKeyB,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-pubkey", peerKeyB,
 	); err != nil {
 		t.Fatalf("peer remove: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestPeerRemoveKeepsTheImportedKeyByDefault(t *testing.T) {
 		t.Error("the imported key should survive unless --delete-key was given")
 	}
 
-	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL); err != nil {
+	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
 		t.Fatalf("the tree does not verify after peer remove: %v", err)
 	}
 }
@@ -151,7 +151,7 @@ func TestPeerRemoveRefusesTheLastPeer(t *testing.T) {
 	provisionWithPSK(t, srv.URL) // one peer only
 
 	_, err := runCmd(t, peerRemove, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-pubkey", peerKeyA,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-pubkey", peerKeyA,
 	)
 	if err == nil {
 		t.Fatal("removing the only peer must be refused")
@@ -166,13 +166,13 @@ func TestPeerUpdateChangesTheEndpoint(t *testing.T) {
 	provisionInto(t, srv.URL)
 
 	if _, err := runCmd(t, peerUpdate, "",
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-peer", "pubkey="+peerKeyA+",endpoint=198.51.100.9:51820,allowed-ips=10.0.0.0/24,label=hq",
 	); err != nil {
 		t.Fatalf("peer update: %v", err)
 	}
 
-	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL)
+	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err != nil {
 		t.Fatalf("the tree does not verify after peer update: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestPeerRefusesToResealATamperedTree(t *testing.T) {
 	tamperPeerAllowedIPs(t, f, 0, "0.0.0.0/0")
 
 	_, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-peer", "pubkey="+peerKeyC+",endpoint=192.0.2.5:51820,allowed-ips=10.9.0.0/24",
 	)
 	if err == nil {
@@ -207,7 +207,7 @@ func TestWipeShowsAndDeletesEverything(t *testing.T) {
 	f, srv := newFakeHEM(t)
 	provisionInto(t, srv.URL)
 
-	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-yes"); err != nil {
+	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-insecure", "-yes"); err != nil {
 		t.Fatalf("wipe: %v", err)
 	}
 	f.mu.Lock()
@@ -226,7 +226,7 @@ func TestWipePeersOnlyKeepsTheIdentity(t *testing.T) {
 	f, srv := newFakeHEM(t)
 	provisionInto(t, srv.URL)
 
-	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-yes", "-peers-only"); err != nil {
+	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-insecure", "-yes", "-peers-only"); err != nil {
 		t.Fatalf("wipe: %v", err)
 	}
 	f.mu.Lock()
@@ -246,7 +246,7 @@ func TestWipeNeedsTheTypedConfirmation(t *testing.T) {
 	provisionInto(t, srv.URL)
 
 	// Anything other than the exact phrase leaves the device untouched.
-	_, err := runCmd(t, cmdWipe, "yes\n", "-hem", srv.URL, "-broker", srv.URL)
+	_, err := runCmd(t, cmdWipe, "yes\n", "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err == nil {
 		t.Fatal("a wrong confirmation must cancel the wipe")
 	}
@@ -258,7 +258,7 @@ func TestWipeNeedsTheTypedConfirmation(t *testing.T) {
 	}
 
 	if _, err := runCmd(t, cmdWipe, "delete my identity key\n",
-		"-hem", srv.URL, "-broker", srv.URL); err != nil {
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
 		t.Fatalf("the exact phrase should proceed: %v", err)
 	}
 	f.mu.Lock()
@@ -276,7 +276,7 @@ func TestWipeWorksOnATamperedTree(t *testing.T) {
 	provisionInto(t, srv.URL)
 	tamperPeerAllowedIPs(t, f, 0, "0.0.0.0/0")
 
-	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-yes"); err != nil {
+	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-insecure", "-yes"); err != nil {
 		t.Fatalf("wipe must not depend on the MAC verifying: %v", err)
 	}
 	f.mu.Lock()

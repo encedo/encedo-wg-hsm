@@ -1,11 +1,19 @@
 # Requests to the firmware and Authenticator teams
 
-From the Encedo WG client, 2026-11-14. Firmware source read at `d8ae20c4`
+From the Encedo WG client, 2026-11-14; status updated 2026-12-11. Firmware source read at `d8ae20c4`
 (`Firmware/src`), the Authenticator at `f2e77e5`. Three items, most useful
 first. None of them blocks a release: each says what the client does today
 without it.
 
 ## 1. Let a client propose how long a phone-approved session lasts
+
+**Done, 2026-12.** Not as a new field: a client puts `ttl=<seconds>` in the
+`ctx` of `ext/request`, which the device already binds into the request
+(DEV-514), and the Authenticator preselects that period (its `d3ae20a`; 15 min
+without it, choices 15 min / 1 h / 4 h / 12 h). The device cuts any token at
+12 h (DEV-519). hem-sdk-js `authorizeRemote` ttl, hem-sdk-go `RemoteOpts.TTL`;
+Encedo WG sends `--session` (8 h by default). The text below is the request as
+it was made.
 
 **What happens today.** Whoever approves on the phone picks the period, on the
 request screen under "For how long": 15 min, 1 h, 8 h or 24 h, with 1 h
@@ -40,6 +48,11 @@ Client side, nothing more than sending the field: `--session 8` already exists
 and today applies to the passphrase only.
 
 ## 2. Raw ECDH for one key, not for the device (mode N1, for 1.4.x)
+
+**Done in firmware, 2026-11-20 (DEV-520, in 1.3.1):** key mode `ECDH_RAW`
+(`ECDH_RAW,ExDSA` where the type signs). Raw ECDH is allowed when the device
+policy is on or the key has the flag; import refuses the mode. Encedo WG does
+not create such keys yet. The text below is the request as it was made.
 
 **What happens today.** WireGuard needs the raw X25519 result: Noise runs its
 own HKDF over BLAKE2s, so the device's hashed and HKDF variants are no use.

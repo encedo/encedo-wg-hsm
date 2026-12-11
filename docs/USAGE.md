@@ -54,10 +54,11 @@ On startup you will be prompted for:
 - With the password: session duration in hours — press Enter for default **8h**
 
 Just pressing Enter twice starts a standard 8h password session. With mobile
-push there is no duration to give: the Encedo Authenticator asks on its request
-screen, "For how long" - 15 min, 1 h (preselected), 8 h or 24 h - and the client
-prints when the session ends. Tap 8 h for a working day. One approval covers both scopes. The same holds
-for `wg-hem --mobile`, whose `--session` applies to the passphrase only.
+push the client asks for 8 hours, and the Encedo Authenticator shows that period
+preselected on its request screen; whoever approves can pick another (15 min,
+1 h, 4 h or 12 h), and the client prints when the session ends. One approval
+covers both scopes. `wg-hem --mobile` asks the phone for its `--session` length
+the same way, at most 12 hours: the module ends every session by then.
 
 Five minutes before a session ends, both clients ask again the same way: a new
 request to the phone, or the password at the terminal (with a bell). Approve it

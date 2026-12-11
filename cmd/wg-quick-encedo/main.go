@@ -359,6 +359,11 @@ type tokenPair struct {
 	expSecs int // with the password
 }
 
+// phoneSession is the period a phone request asks for: a working day, as the
+// passphrase's default. The Authenticator preselects it and the person may
+// pick another.
+const phoneSession = 8 * 3600
+
 // phoneOpts polls the phone for a minute and counts the time left down.
 func phoneOpts() hem.RemoteOpts {
 	start := time.Now()
@@ -369,7 +374,8 @@ func phoneOpts() hem.RemoteOpts {
 		}
 		fmt.Fprintf(os.Stderr, "Waiting for the phone - %d s left\n", left)
 	}
-	return hem.RemoteOpts{PollInterval: 2 * time.Second, PollTimeout: 60 * time.Second, OnPending: waiting}
+	return hem.RemoteOpts{PollInterval: 2 * time.Second, PollTimeout: 60 * time.Second, OnPending: waiting,
+		TTL: session.PhoneTTL(phoneSession)}
 }
 
 // startRenewal asks again a few minutes before the session ends, the same way
@@ -466,7 +472,7 @@ func authInteractive(client *hem.Client, ecdhScope string, needsLookup bool) (to
 			return tokenPair{}, err
 		}
 		if exp := hem.TokenExpiry(tok); !exp.IsZero() {
-			fmt.Fprintf(os.Stderr, "Approved until %s - the period picked on the phone.\n",
+			fmt.Fprintf(os.Stderr, "Approved until %s - the period chosen on the phone.\n",
 				exp.Local().Format("15:04:05"))
 		}
 		pair := tokenPair{ecdh: tok, mobile: true}

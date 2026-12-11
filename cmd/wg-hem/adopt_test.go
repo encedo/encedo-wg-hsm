@@ -46,7 +46,7 @@ func TestSecondIdentityAdoptsExistingPeers(t *testing.T) {
 
 	// The same peers, described exactly as before.
 	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.8/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24,keepalive=25,label=hq",
 		"-peer", "pubkey="+peerKeyB+",endpoint=vpn.example.com:51820,allowed-ips=0.0.0.0/0,label=backup",
@@ -66,7 +66,7 @@ func TestSecondIdentityAdoptsExistingPeers(t *testing.T) {
 	}
 
 	// Both configurations authenticate against the same peer records.
-	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL); err != nil {
+	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
 		t.Fatalf("the second identity's tree does not verify: %v", err)
 	}
 }
@@ -84,7 +84,7 @@ func TestAdoptRefusesDifferentSettings(t *testing.T) {
 	f.mu.Unlock()
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.8/32",
 		// Same key, different routes.
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=192.168.0.0/16,label=hq",
@@ -113,7 +113,7 @@ func TestAdoptFlagTakesTheStoredSettings(t *testing.T) {
 	f.mu.Unlock()
 
 	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-adopt",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-adopt",
 		"-address", "10.0.0.8/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=192.168.0.0/16,label=hq",
 	); err != nil {
@@ -130,7 +130,7 @@ func TestAdoptFlagTakesTheStoredSettings(t *testing.T) {
 		t.Error("--adopt must not rewrite the record it adopted")
 	}
 
-	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL)
+	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err != nil {
 		t.Fatalf("the adopting tree does not verify: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestAdoptRefusesAPeerWithAPSK(t *testing.T) {
 	f.mu.Unlock()
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-adopt",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-adopt",
 		"-address", "10.0.0.8/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.9.0.0/24,label=hq",
 	)
@@ -176,7 +176,7 @@ func TestLoadRejectsAMismatchedIdentifier(t *testing.T) {
 	f.peerKeys[kid] = []byte("a different 32-byte public key!!")
 	f.mu.Unlock()
 
-	_, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL)
+	_, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
 	if err == nil {
 		t.Fatal("a key whose KID does not match its content must stop the load")
 	}
@@ -205,7 +205,7 @@ func TestPeerAddAdoptsAnExistingRecord(t *testing.T) {
 	f.mu.Unlock()
 
 	if _, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-peer", "pubkey="+peerKeyC+",endpoint=third.example:51820,allowed-ips=10.9.0.0/24,label=third",
 	); err != nil {
 		t.Fatalf("peer add should reuse the stored record: %v", err)
@@ -217,7 +217,7 @@ func TestPeerAddAdoptsAnExistingRecord(t *testing.T) {
 	if after != before {
 		t.Error("the peer should have been reused, not imported again")
 	}
-	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL); err != nil {
+	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
 		t.Fatalf("the tree does not verify after adopting: %v", err)
 	}
 }
@@ -230,7 +230,7 @@ func TestPSKWrapIsBoundToItsPeer(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.7/32", "-psk", "generate",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24,label=hq",
 		"-peer", "pubkey="+peerKeyB+",endpoint=198.51.100.1:51820,allowed-ips=10.1.0.0/24,label=backup",
