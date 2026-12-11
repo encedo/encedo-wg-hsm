@@ -26,11 +26,13 @@ on macOS, an unsigned `.pkg` - and `wg-hem-cli-<platform>`, the two clients alon
 tar xzf wg-hem-cli-linux-arm64.tar.gz    # wg-hem-cli-linux-arm64/{wg-hem,wg-quick-encedo}
 ```
 
-**Firmware 1.3 or later.** The configuration records are 128 bytes, and the
-module has to be initialised with raw ECDH enabled (the `raw_ecdh_enabled`
-policy, set in Encedo Manager): WireGuard needs the raw X25519 shared secret,
-and the policy can not be turned on after initialisation. `wg-hem provision`
-checks it before it writes anything. A configuration written by an older build
+**Firmware 1.3 or later.** The configuration records are 128 bytes, and
+WireGuard needs the raw X25519 shared secret from the identity key. On firmware
+1.3.1 `wg-hem provision` creates that key with mode `ECDH_RAW`, which allows it
+for that one key. Firmware 1.3.0 has no such mode: there the module has to be
+initialised with raw ECDH enabled (the `raw_ecdh_enabled` policy, set in Encedo
+Manager), and the policy can not be turned on after initialisation.
+`wg-hem provision` checks it before it writes anything. A configuration written by an older build
 for the 64-byte firmware can not be read; remove it with `wg-hem wipe` and
 provision again.
 

@@ -281,8 +281,9 @@ wg-hsm/
 Release 0.9.4. Both clients build for six platforms; CI tests them on every
 push and uploads nothing. A `v*` tag runs `release.yml`, which signs Windows
 behind a reviewer and fills a draft GitHub Release; publishing it is by hand.
-Firmware 1.3 or later is required: 128-byte records, and a device initialised
-with the `raw_ecdh_enabled` policy (see "Important technical facts"). See `docs/RELEASING.md`.
+Firmware 1.3 or later is required: 128-byte records, and raw ECDH for the
+identity key - a key of mode `ECDH_RAW` on 1.3.1, the `raw_ecdh_enabled` policy
+on 1.3.0 (see "Important technical facts"). See `docs/RELEASING.md`.
 
 **Tested end to end on 2026-08-11, Linux arm64 client to a stock server.** The
 far end is `blbx.pl`, ordinary Ubuntu `wireguard-tools` on the kernel module,
@@ -380,7 +381,6 @@ peer in the repository), DNS on macOS (written, never run), and a Mac restart wi
 - the interactive `provision` wizard, the last missing piece of spec §10.1;
 - failover v2: a periodic health check with hysteresis (§6.4), and the
   three-peer integration test (§9.7);
-- the N1 key mode with firmware 1.4.x, see `docs/KEY-MODES.md`;
 - the invite/enrolment channel for an administrator (parked).
 
 Two things are decisions rather than omissions; do not propose either as an
@@ -466,13 +466,19 @@ let it end. With no terminal and no phone the session still just ends.
   each approval. A scope a held token already covers is answered from it with no
   prompt - the first Mac run printed "Approve on your phone" three times for one
   approval.
-- **Firmware 1.3 returns the raw ECDH secret only with the `raw_ecdh_enabled`
-  policy**, set once at initialisation (Encedo Manager) and never changeable
-  afterwards; without it `POST /api/crypto/ecdh` with no `alg` answers 403.
-  WireGuard needs the raw value - Noise runs its own HKDF over BLAKE2s, so the
-  device's hashed and HKDF variants are no use. `provision` tries one ECDH before
-  writing anything; the handshake path does not retry a 403 and ends the tunnel
-  with `runtime.ErrRawECDHRefused`.
+- **The identity key is created with mode `ECDH_RAW`** (firmware 1.3.1,
+  DEV-520; since 2026-12-11, `policy.CreateIdentityKey`): the device returns the
+  raw ECDH secret for that key whatever its policy, and wrap / HMAC with
+  `ext_kid = kid` still work (the mode is ECDH plus a RAW flag). Firmware 1.3.0
+  answers 400 to the mode; a plain key is created instead, which gives the raw
+  secret only on a device initialised with the `raw_ecdh_enabled` policy, set
+  once in Encedo Manager and never changeable. Without either, `POST
+  /api/crypto/ecdh` with no `alg` answers 403. WireGuard needs the raw value -
+  Noise runs its own HKDF over BLAKE2s, so the device's hashed and HKDF variants
+  are no use. A mode is set only at creation: a key given with `--kid`, or made
+  on 1.3.0, keeps what it has. `provision` tries one ECDH before writing
+  anything; the handshake path does not retry a 403 and ends the tunnel with
+  `policy.ErrRawECDHRefused`.
 - `hsmSession == nil` -> original wireguard-go behaviour unchanged (wg0 works normally)
 - `wg show` does not show public key -- because private key = 0, `wg` cannot derive it. Expected.
 - `ListenPort` in client config behind NAT = problem (server tries to reach a fixed port). Do not set.

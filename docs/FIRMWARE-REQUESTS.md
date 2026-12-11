@@ -51,8 +51,9 @@ and today applies to the passphrase only.
 
 **Done in firmware, 2026-11-20 (DEV-520, in 1.3.1):** key mode `ECDH_RAW`
 (`ECDH_RAW,ExDSA` where the type signs). Raw ECDH is allowed when the device
-policy is on or the key has the flag; import refuses the mode. Encedo WG does
-not create such keys yet. The text below is the request as it was made.
+policy is on or the key has the flag; import refuses the mode. Encedo WG
+creates the identity key with it since 2026-12-11 (a plain key on 1.3.0). The
+text below is the request as it was made.
 
 **What happens today.** WireGuard needs the raw X25519 result: Noise runs its
 own HKDF over BLAKE2s, so the device's hashed and HKDF variants are no use.

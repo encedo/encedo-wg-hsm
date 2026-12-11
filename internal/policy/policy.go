@@ -1,6 +1,7 @@
-// Package policy holds what the client knows about the device policy that
-// firmware 1.3 sets at initialisation. It depends on the SDK alone, so the
-// window can import it without pulling in the tunnel.
+// Package policy holds what the client knows about raw ECDH on the device:
+// the raw_ecdh_enabled policy firmware 1.3 sets at initialisation, and the key
+// mode ECDH_RAW firmware 1.3.1 added so a key needs no such policy. It depends
+// on the SDK alone, so the window can import it without pulling in the tunnel.
 package policy
 
 import (
@@ -11,20 +12,46 @@ import (
 	hem "github.com/encedo/hem-sdk-go"
 )
 
-// ErrRawECDHRefused is what a HEM without the raw_ecdh_enabled policy answers
-// to every handshake.
+// ErrRawECDHRefused is what the HEM answers to every handshake when the
+// identity key is not of mode ECDH_RAW and the device has no raw_ecdh_enabled
+// policy.
 //
 // WireGuard cannot do without the raw shared secret: Noise feeds it into its
 // own HKDF over BLAKE2s, so none of the hashed or HKDF variants the device
-// offers in its place produce a usable value. Firmware 1.3 returns the raw
-// X25519 secret only when the policy was set at personalisation, and the policy
-// can not be changed afterwards - a module upgraded from older firmware has it
-// off, and only a re-initialisation turns it on.
-var ErrRawECDHRefused = errors.New("the HEM refuses raw ECDH: its policy does not include raw_ecdh_enabled.\n" +
-	"WireGuard needs the raw X25519 shared secret, and the device hands it out only when\n" +
-	"raw ECDH was enabled at initialisation. The policy can not be changed later:\n" +
-	"re-initialise the module in Encedo Manager with raw ECDH enabled (this erases its keys),\n" +
-	"then provision again")
+// offers in its place produce a usable value. Firmware 1.3.1 returns it for a
+// key created with mode ECDH_RAW (DEV-520), which is what provisioning creates.
+// Firmware 1.3.0 has no such mode and returns it only when the policy was set
+// at personalisation; the policy can not be changed afterwards.
+var ErrRawECDHRefused = errors.New("the HEM refuses raw ECDH with this identity key: the key is not of mode\n" +
+	"ECDH_RAW and the device policy does not include raw_ecdh_enabled. WireGuard needs\n" +
+	"the raw X25519 shared secret. On firmware 1.3.1 or later provision again without\n" +
+	"--kid: the new identity key is created with mode ECDH_RAW. On firmware 1.3.0\n" +
+	"re-initialise the module in Encedo Manager with raw ECDH enabled (this erases\n" +
+	"its keys), or update the firmware, then provision again")
+
+// RawMode is the key mode that lets the device return the raw ECDH secret
+// for that one key, whatever its policy (firmware 1.3.1, DEV-520).
+const RawMode = "ECDH_RAW"
+
+// CreateIdentityKey creates the WireGuard identity key, with mode ECDH_RAW
+// where the firmware has it. raw reports whether it did.
+//
+// Firmware 1.3.0 does not know the mode and answers 400 to it; a plain key is
+// created instead, which gives the raw secret only on a device with the
+// raw_ecdh_enabled policy - CheckRawECDH finds out before anything is written.
+// Any other 400 fails the second create the same way, so nothing is hidden.
+func CreateIdentityKey(ctx context.Context, c *hem.Client, token, label, keyType string) (kid string, raw bool, err error) {
+	kid, err = c.CreateKey(ctx, token, label, keyType, nil, RawMode)
+	if err == nil {
+		return kid, true, nil
+	}
+	var he *hem.HemError
+	if !errors.As(err, &he) || he.Status != 400 {
+		return "", false, err
+	}
+	kid, err = c.CreateKey(ctx, token, label, keyType, nil, "")
+	return kid, false, err
+}
 
 // RawECDHRefused reports whether err is the device's 403 on a raw ECDH.
 //

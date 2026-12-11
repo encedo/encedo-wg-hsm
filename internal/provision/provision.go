@@ -209,12 +209,18 @@ func Run(ctx context.Context, client *hem.Client, auth *session.Auth, p Params, 
 		if tErr != nil {
 			return Result{}, cleanup, tErr
 		}
-		ifKID, err = client.CreateKey(ctx, tok, p.Label, keyType, nil, "")
+		var raw bool
+		ifKID, raw, err = policy.CreateIdentityKey(ctx, client, tok, p.Label, keyType)
 		if err != nil {
 			return Result{}, cleanup, session.Classify(err, session.KindDevice, "creating the identity key")
 		}
 		createdIdentity = true
-		notify("Identity key created: " + ifKID)
+		if raw {
+			notify("Identity key created: " + ifKID + " (mode " + policy.RawMode + ")")
+		} else {
+			notify("Identity key created: " + ifKID + " (firmware without " + policy.RawMode +
+				": raw ECDH needs the device policy)")
+		}
 	} else {
 		notify("Reusing identity key " + ifKID)
 	}
@@ -238,10 +244,11 @@ func Run(ctx context.Context, client *hem.Client, auth *session.Auth, p Params, 
 	var ifPub [pubKeyLen]byte
 	copy(ifPub[:], ifKey.PubKey)
 
-	// One raw ECDH before anything is written: firmware 1.3 refuses it unless
-	// the device was initialised with raw_ecdh_enabled, and a configuration
-	// that provisions cleanly and then fails its first handshake is the worst
-	// place to find that out.
+	// One raw ECDH before anything is written: the device refuses it unless the
+	// key is of mode ECDH_RAW or the device was initialised with
+	// raw_ecdh_enabled - a key given with --kid or made on firmware 1.3.0 may be
+	// neither, and a configuration that provisions cleanly and then fails its
+	// first handshake is the worst place to find that out.
 	if err = policy.CheckRawECDH(ctx, client, useTok, ifKID, ifPub[:]); err != nil {
 		return Result{}, cleanup, session.Fail(session.KindDevice, "%w", err)
 	}

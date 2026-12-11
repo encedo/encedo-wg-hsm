@@ -7,6 +7,12 @@ Decision (2026-11-10): **R ships now**, on firmware 1.3.x. **N1 is the next
 iteration**, with firmware 1.4.x. K, W and N2 stay on the table and are not
 scheduled.
 
+Update (2026-12-11): **N1 is in.** Firmware 1.3.1 has it as key mode
+`ECDH_RAW` (DEV-520) rather than `NOISE`, and `provision` creates the identity
+key with it; on 1.3.0, which answers 400 to the mode, it falls back to R. As
+proposed, wrap and HMAC with `ext_kid = kid` stay open for the key. Below,
+`NOISE` reads as `ECDH_RAW`.
+
 ## The problem
 
 WireGuard's Noise handshake needs the raw X25519 shared secret: it feeds it into

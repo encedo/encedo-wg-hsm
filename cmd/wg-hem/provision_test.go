@@ -55,9 +55,16 @@ type fakeHEM struct {
 	refuseImport bool
 
 	// noRawECDH is a device initialised without the raw_ecdh_enabled policy:
-	// firmware 1.3 answers a raw ECDH with 403.
+	// it answers a raw ECDH with 403 unless the key is of mode ECDH_RAW.
 	noRawECDH bool
 	ecdhs     int
+
+	// fw130 is firmware 1.3.0, which has no mode ECDH_RAW and answers 400 to
+	// it. ifRaw is set when the identity key was created with that mode, and
+	// modes records the mode of every create ("" for none).
+	fw130 bool
+	ifRaw bool
+	modes []string
 }
 
 type importCall struct {
@@ -200,6 +207,13 @@ func (f *fakeHEM) serve(w http.ResponseWriter, r *http.Request) {
 
 	case r.URL.Path == "/api/keymgmt/create":
 		body := f.body(r)
+		mode, _ := body["mode"].(string)
+		f.modes = append(f.modes, mode)
+		if mode != "" && f.fw130 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.ifRaw = mode == "ECDH_RAW"
 		f.ifLabel, _ = body["label"].(string)
 		io.WriteString(w, `{"kid":"`+f.ifKID+`"}`)
 	case strings.HasPrefix(r.URL.Path, "/api/keymgmt/get/"):
@@ -281,7 +295,7 @@ func (f *fakeHEM) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/crypto/ecdh":
 		body := f.body(r)
 		f.ecdhs++
-		if _, hashed := body["alg"]; !hashed && f.noRawECDH {
+		if _, hashed := body["alg"]; !hashed && f.noRawECDH && !f.ifRaw {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -626,11 +640,52 @@ func TestProvisionRemovesTheIdentityKeyItCouldNotFinish(t *testing.T) {
 	}
 }
 
-// Firmware 1.3 refuses the raw ECDH WireGuard needs unless the device was
-// initialised with raw_ecdh_enabled. Provisioning finds out before it writes
-// anything, says what to do, and takes back the key it made.
+// Firmware 1.3.1 returns the raw ECDH secret for a key of mode ECDH_RAW
+// whatever the device policy, so that is the key provisioning creates.
+func TestProvisionCreatesAnECDHRawKey(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	f.noRawECDH = true
+
+	if _, err := runProvision(t,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-address", "10.0.0.7/32",
+		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24"); err != nil {
+		t.Fatalf("provision on a device without the policy: %v", err)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.modes) != 1 || f.modes[0] != "ECDH_RAW" {
+		t.Errorf("create modes = %q, want one ECDH_RAW", f.modes)
+	}
+}
+
+// Firmware 1.3.0 has no ECDH_RAW: the key is created without a mode, and on a
+// device with raw_ecdh_enabled that is enough.
+func TestProvisionFallsBackToAPlainKeyOn130(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	f.fw130 = true
+
+	if _, err := runProvision(t,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-address", "10.0.0.7/32",
+		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24"); err != nil {
+		t.Fatalf("provision on firmware 1.3.0 with the policy: %v", err)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.modes) != 2 || f.modes[0] != "ECDH_RAW" || f.modes[1] != "" {
+		t.Errorf("create modes = %q, want ECDH_RAW then none", f.modes)
+	}
+}
+
+// Firmware 1.3.0 without raw_ecdh_enabled refuses the raw ECDH WireGuard needs
+// for any key it can make. Provisioning finds out before it writes anything,
+// says what to do, and takes back the key it made.
 func TestProvisionRefusesADeviceWithoutRawECDH(t *testing.T) {
 	f, srv := newFakeHEM(t)
+	f.fw130 = true
 	f.noRawECDH = true
 
 	_, err := runProvision(t,
