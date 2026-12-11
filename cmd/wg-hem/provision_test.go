@@ -54,14 +54,12 @@ type fakeHEM struct {
 	// being written - the only window in which provisioning owns what it made.
 	refuseImport bool
 
-	// noRawECDH is a device initialised without the raw_ecdh_enabled policy:
-	// it answers a raw ECDH with 403 unless the key is of mode ECDH_RAW.
-	noRawECDH bool
-	ecdhs     int
+	ecdhs int
 
 	// fw130 is firmware 1.3.0, which has no mode ECDH_RAW and answers 400 to
-	// it. ifRaw is set when the identity key was created with that mode, and
-	// modes records the mode of every create ("" for none).
+	// it. ifRaw is the identity key's RAW flag: set by a create with that mode,
+	// or by a test standing in for a key that has it. A raw ECDH with a key
+	// without it is 403. modes records the mode of every create.
 	fw130 bool
 	ifRaw bool
 	modes []string
@@ -104,7 +102,11 @@ func (f *fakeHEM) search(w http.ResponseWriter, r *http.Request) {
 	switch string(pattern) {
 	case descr.MagicInterface:
 		if d, ok := f.stored[f.ifKID]; ok && bytes.HasPrefix(d, pattern) {
-			list = append(list, entry{KID: f.ifKID, Label: f.ifLabel, Type: "PKEY,ECDH,CURVE25519",
+			typ := "PKEY,ECDH,CURVE25519"
+			if f.ifRaw {
+				typ = "PKEY,ECDH,ECDH_RAW,CURVE25519"
+			}
+			list = append(list, entry{KID: f.ifKID, Label: f.ifLabel, Type: typ,
 				Descr: base64.StdEncoding.EncodeToString(d)})
 		}
 	case descr.MagicPeer:
@@ -228,7 +230,14 @@ func (f *fakeHEM) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			key = pk
 		}
-		io.WriteString(w, `{"pubkey":"`+b64(key)+`","type":"PKEY,ECDH,CURVE25519","updated":1}`)
+		typ := "ECDH,CURVE25519"
+		if kid == f.ifKID {
+			typ = "PKEY,ECDH,CURVE25519"
+			if f.ifRaw {
+				typ = "PKEY,ECDH,ECDH_RAW,CURVE25519"
+			}
+		}
+		io.WriteString(w, `{"pubkey":"`+b64(key)+`","type":"`+typ+`","updated":1}`)
 	case r.URL.Path == "/api/keymgmt/import":
 		if f.refuseImport {
 			w.WriteHeader(http.StatusInsufficientStorage)
@@ -295,7 +304,7 @@ func (f *fakeHEM) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/crypto/ecdh":
 		body := f.body(r)
 		f.ecdhs++
-		if _, hashed := body["alg"]; !hashed && f.noRawECDH && !f.ifRaw {
+		if _, hashed := body["alg"]; !hashed && !f.ifRaw {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -640,17 +649,16 @@ func TestProvisionRemovesTheIdentityKeyItCouldNotFinish(t *testing.T) {
 	}
 }
 
-// Firmware 1.3.1 returns the raw ECDH secret for a key of mode ECDH_RAW
-// whatever the device policy, so that is the key provisioning creates.
+// Firmware 1.3.1 returns the raw ECDH secret for a key of mode ECDH_RAW, so
+// that is the key provisioning creates - and the only one.
 func TestProvisionCreatesAnECDHRawKey(t *testing.T) {
 	f, srv := newFakeHEM(t)
-	f.noRawECDH = true
 
 	if _, err := runProvision(t,
 		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24"); err != nil {
-		t.Fatalf("provision on a device without the policy: %v", err)
+		t.Fatalf("provision: %v", err)
 	}
 
 	f.mu.Lock()
@@ -660,49 +668,50 @@ func TestProvisionCreatesAnECDHRawKey(t *testing.T) {
 	}
 }
 
-// Firmware 1.3.0 has no ECDH_RAW: the key is created without a mode, and on a
-// device with raw_ecdh_enabled that is enough.
-func TestProvisionFallsBackToAPlainKeyOn130(t *testing.T) {
+// Firmware 1.3.0 has no ECDH_RAW and answers 400 to it. Provisioning stops
+// there, says which firmware it needs, and has nothing to take back.
+func TestProvisionRefusesFirmwareWithoutECDHRaw(t *testing.T) {
 	f, srv := newFakeHEM(t)
 	f.fw130 = true
-
-	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
-		"-address", "10.0.0.7/32",
-		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24"); err != nil {
-		t.Fatalf("provision on firmware 1.3.0 with the policy: %v", err)
-	}
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.modes) != 2 || f.modes[0] != "ECDH_RAW" || f.modes[1] != "" {
-		t.Errorf("create modes = %q, want ECDH_RAW then none", f.modes)
-	}
-}
-
-// Firmware 1.3.0 without raw_ecdh_enabled refuses the raw ECDH WireGuard needs
-// for any key it can make. Provisioning finds out before it writes anything,
-// says what to do, and takes back the key it made.
-func TestProvisionRefusesADeviceWithoutRawECDH(t *testing.T) {
-	f, srv := newFakeHEM(t)
-	f.fw130 = true
-	f.noRawECDH = true
 
 	_, err := runProvision(t,
 		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
-	if !errors.Is(err, policy.ErrRawECDHRefused) {
-		t.Fatalf("err = %v, want the raw ECDH policy named", err)
+	if !errors.Is(err, policy.ErrNoRawMode) {
+		t.Fatalf("err = %v, want the firmware named", err)
 	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.imported) != 0 || len(f.updates) != 0 {
-		t.Errorf("nothing should be written: %d imports, %d updates", len(f.imported), len(f.updates))
+	if len(f.modes) != 1 {
+		t.Errorf("create modes = %q, want one attempt and no fallback", f.modes)
 	}
-	if len(f.deleted) != 1 || f.deleted[0] != f.ifKID {
-		t.Errorf("identity key %s should have been removed; deleted = %v", f.ifKID, f.deleted)
+	if len(f.imported) != 0 || len(f.updates) != 0 || len(f.deleted) != 0 {
+		t.Errorf("nothing should be written or removed: %d imports, %d updates, deleted %v",
+			len(f.imported), len(f.updates), f.deleted)
+	}
+}
+
+// A key named with --kid that is not of mode ECDH_RAW can never become one:
+// refused before anything is written, and left alone.
+func TestProvisionRefusesAReusedKeyWithoutECDHRaw(t *testing.T) {
+	f, srv := newFakeHEM(t)
+
+	_, err := runProvision(t,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-kid", f.ifKID,
+		"-address", "10.0.0.7/32",
+		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
+	if err == nil || !strings.Contains(err.Error(), "ECDH_RAW") {
+		t.Fatalf("err = %v, want the missing mode named", err)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.imported) != 0 || len(f.updates) != 0 || len(f.deleted) != 0 || f.ecdhs != 0 {
+		t.Errorf("nothing should be done: %d imports, %d updates, %d ECDH, deleted %v",
+			len(f.imported), len(f.updates), f.ecdhs, f.deleted)
 	}
 }
 
@@ -711,6 +720,7 @@ func TestProvisionRefusesADeviceWithoutRawECDH(t *testing.T) {
 func TestProvisionLeavesAReusedIdentityKeyAlone(t *testing.T) {
 	f, srv := newFakeHEM(t)
 	f.refuseImport = true
+	f.ifRaw = true
 
 	_, err := runProvision(t,
 		"-hem", srv.URL, "-broker", srv.URL, "-insecure",

@@ -353,6 +353,11 @@ func (t *Tunnel) openDevice() error {
 	if err != nil {
 		return session.Classify(err, session.KindDevice, "reading the interface public key")
 	}
+	// Only a key of mode ECDH_RAW gives the raw secret every handshake needs;
+	// said here rather than as a 403 on the first handshake.
+	if !policy.IsRawKey(ifPub.Type) {
+		return session.Fail(session.KindDevice, "%w", policy.ErrRawECDHRefused)
+	}
 	var ifPubKey device.NoisePublicKey
 	copy(ifPubKey[:], ifPub.PubKey)
 

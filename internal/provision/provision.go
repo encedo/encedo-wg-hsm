@@ -19,6 +19,7 @@ package provision
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/netip"
 	"strings"
 
@@ -209,18 +210,15 @@ func Run(ctx context.Context, client *hem.Client, auth *session.Auth, p Params, 
 		if tErr != nil {
 			return Result{}, cleanup, tErr
 		}
-		var raw bool
-		ifKID, raw, err = policy.CreateIdentityKey(ctx, client, tok, p.Label, keyType)
+		ifKID, err = policy.CreateIdentityKey(ctx, client, tok, p.Label, keyType)
+		if errors.Is(err, policy.ErrNoRawMode) {
+			return Result{}, cleanup, session.Fail(session.KindDevice, "%w", err)
+		}
 		if err != nil {
 			return Result{}, cleanup, session.Classify(err, session.KindDevice, "creating the identity key")
 		}
 		createdIdentity = true
-		if raw {
-			notify("Identity key created: " + ifKID + " (mode " + policy.RawMode + ")")
-		} else {
-			notify("Identity key created: " + ifKID + " (firmware without " + policy.RawMode +
-				": raw ECDH needs the device policy)")
-		}
+		notify("Identity key created: " + ifKID + " (mode " + policy.RawMode + ")")
 	} else {
 		notify("Reusing identity key " + ifKID)
 	}
@@ -237,6 +235,13 @@ func Run(ctx context.Context, client *hem.Client, auth *session.Auth, p Params, 
 		return Result{}, cleanup, session.Fail(session.KindUsage,
 			"key %s is of type %s, expected %s", ifKID, ifKey.Type, keyType)
 	}
+	// Only a key of mode ECDH_RAW gives WireGuard its raw secret, and a mode is
+	// set at creation: a key named with --kid that lacks it can never gain it.
+	if !policy.IsRawKey(ifKey.Type) {
+		return Result{}, cleanup, session.Fail(session.KindUsage,
+			"key %s is not of mode %s (type %s): WireGuard needs one - provision without --kid "+
+				"to create it", ifKID, policy.RawMode, ifKey.Type)
+	}
 	if len(ifKey.PubKey) != pubKeyLen {
 		return Result{}, cleanup, session.Fail(session.KindDevice,
 			"identity public key is %d bytes, expected %d", len(ifKey.PubKey), pubKeyLen)
@@ -244,11 +249,9 @@ func Run(ctx context.Context, client *hem.Client, auth *session.Auth, p Params, 
 	var ifPub [pubKeyLen]byte
 	copy(ifPub[:], ifKey.PubKey)
 
-	// One raw ECDH before anything is written: the device refuses it unless the
-	// key is of mode ECDH_RAW or the device was initialised with
-	// raw_ecdh_enabled - a key given with --kid or made on firmware 1.3.0 may be
-	// neither, and a configuration that provisions cleanly and then fails its
-	// first handshake is the worst place to find that out.
+	// One raw ECDH before anything is written: a configuration that provisions
+	// cleanly and then fails its first handshake is the worst place to find out
+	// the device will not give the raw secret for this key.
 	if err = policy.CheckRawECDH(ctx, client, useTok, ifKID, ifPub[:]); err != nil {
 		return Result{}, cleanup, session.Fail(session.KindDevice, "%w", err)
 	}

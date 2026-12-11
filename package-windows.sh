@@ -62,7 +62,7 @@ for arch in amd64 arm64; do
     cp "${work}/wintun/wintun/LICENSE.txt"                 "${stage}/WINTUN-LICENSE.txt"
 
     cat > "${stage}/README.txt" <<EOF
-encedo-wg for Windows (${arch}), for HEM firmware 1.3 or later
+encedo-wg for Windows (${arch}), for HEM firmware 1.3.1 or later
 
   wg-hem.exe           no configuration file; everything lives in the HEM
   wg-quick-encedo.exe  reads wg1.conf, with the private key replaced by a key id

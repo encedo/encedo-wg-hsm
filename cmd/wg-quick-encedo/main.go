@@ -128,6 +128,14 @@ func cmdUp(ifname, cfgPath string) {
 	if err != nil {
 		fatal("GetPubKey: %v", err)
 	}
+	// Only a key of mode ECDH_RAW gives the raw secret every handshake needs.
+	if !policy.IsRawKey(myKey.Type) {
+		fatal("HEM_KID %s is not a key of mode %s (type %s).\n"+
+			"WireGuard needs the raw ECDH secret, which the HEM (firmware 1.3.1 or later)\n"+
+			"returns only for such a key, and a mode is set only when a key is created.\n"+
+			"Create a CURVE25519 key with mode %s and put its KID in HEM_KID",
+			cfg.Interface.HEMKID, policy.RawMode, myKey.Type, policy.RawMode)
+	}
 	var myPubKey device.NoisePublicKey
 	copy(myPubKey[:], myKey.PubKey)
 	pubKeyB64 := base64.StdEncoding.EncodeToString(myKey.PubKey)

@@ -26,13 +26,11 @@ on macOS, an unsigned `.pkg` - and `wg-hem-cli-<platform>`, the two clients alon
 tar xzf wg-hem-cli-linux-arm64.tar.gz    # wg-hem-cli-linux-arm64/{wg-hem,wg-quick-encedo}
 ```
 
-**Firmware 1.3 or later.** The configuration records are 128 bytes, and
-WireGuard needs the raw X25519 shared secret from the identity key. On firmware
-1.3.1 `wg-hem provision` creates that key with mode `ECDH_RAW`, which allows it
-for that one key. Firmware 1.3.0 has no such mode: there the module has to be
-initialised with raw ECDH enabled (the `raw_ecdh_enabled` policy, set in Encedo
-Manager), and the policy can not be turned on after initialisation.
-`wg-hem provision` checks it before it writes anything. A configuration written by an older build
+**Firmware 1.3.1 or later.** The configuration records are 128 bytes, and
+WireGuard needs the raw X25519 shared secret from the identity key, which the
+device returns only for a key created with mode `ECDH_RAW`. `wg-hem provision`
+creates the key that way and checks it before it writes anything; an identity
+key made without the mode can not gain it, so provision a new one. A configuration written by an older build
 for the 64-byte firmware can not be read; remove it with `wg-hem wipe` and
 provision again.
 
@@ -191,7 +189,8 @@ Windows is meant to be used, see [WINDOWS.md](WINDOWS.md).
 ## HEM requirements
 
 - An Encedo HEM reachable over TLS 1.3
-- Key of type `CURVE25519` with scope `keymgmt:use:<KID>` for the private key
+- Key of type `CURVE25519`, created with mode `ECDH_RAW` (firmware 1.3.1), with
+  scope `keymgmt:use:<KID>` for the private key
 - Optionally: peer public keys imported into HEM, scope `keymgmt:get` for the
   lookup token
 
