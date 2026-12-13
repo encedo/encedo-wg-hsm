@@ -281,7 +281,7 @@ wg-hsm/
 Release 0.9.4. Both clients build for six platforms; CI tests them on every
 push and uploads nothing. A `v*` tag runs `release.yml`, which signs Windows
 behind a reviewer and fills a draft GitHub Release; publishing it is by hand.
-Firmware 1.3.1 or later is required: 128-byte records, and an identity key of
+Firmware 1.3 or later is required: 128-byte records, and an identity key of
 mode `ECDH_RAW` (see "Important technical facts"). See `docs/RELEASING.md`.
 
 **Tested end to end on 2026-08-11, Linux arm64 client to a stock server.** The
@@ -465,10 +465,10 @@ let it end. With no terminal and no phone the session still just ends.
   each approval. A scope a held token already covers is answered from it with no
   prompt - the first Mac run printed "Approve on your phone" three times for one
   approval.
-- **Only firmware 1.3.1 and only identity keys of mode `ECDH_RAW`** (DEV-520;
+- **Only firmware 1.3 and only identity keys of mode `ECDH_RAW`** (DEV-520;
   owner's decision 2026-12-11, old test keys are deleted). WireGuard needs the
   raw X25519 secret - Noise runs its own HKDF over BLAKE2s, so the device's
-  hashed and HKDF variants are no use - and 1.3.1 returns it for a key of that
+  hashed and HKDF variants are no use - and 1.3 returns it for a key of that
   mode, whatever the device's `raw_ecdh_enabled` policy. The mode is ECDH plus a
   RAW flag, so wrap / HMAC with `ext_kid = kid` still work. It is set only at
   creation. `provision` creates the key with it (`policy.CreateIdentityKey`; a

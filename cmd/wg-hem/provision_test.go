@@ -56,11 +56,11 @@ type fakeHEM struct {
 
 	ecdhs int
 
-	// fw130 is firmware 1.3.0, which has no mode ECDH_RAW and answers 400 to
+	// oldFW is firmware before 1.3, which has no mode ECDH_RAW and answers 400 to
 	// it. ifRaw is the identity key's RAW flag: set by a create with that mode,
 	// or by a test standing in for a key that has it. A raw ECDH with a key
 	// without it is 403. modes records the mode of every create.
-	fw130 bool
+	oldFW bool
 	ifRaw bool
 	modes []string
 }
@@ -211,7 +211,7 @@ func (f *fakeHEM) serve(w http.ResponseWriter, r *http.Request) {
 		body := f.body(r)
 		mode, _ := body["mode"].(string)
 		f.modes = append(f.modes, mode)
-		if mode != "" && f.fw130 {
+		if mode != "" && f.oldFW {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -649,7 +649,7 @@ func TestProvisionRemovesTheIdentityKeyItCouldNotFinish(t *testing.T) {
 	}
 }
 
-// Firmware 1.3.1 returns the raw ECDH secret for a key of mode ECDH_RAW, so
+// Firmware 1.3 returns the raw ECDH secret for a key of mode ECDH_RAW, so
 // that is the key provisioning creates - and the only one.
 func TestProvisionCreatesAnECDHRawKey(t *testing.T) {
 	f, srv := newFakeHEM(t)
@@ -668,11 +668,11 @@ func TestProvisionCreatesAnECDHRawKey(t *testing.T) {
 	}
 }
 
-// Firmware 1.3.0 has no ECDH_RAW and answers 400 to it. Provisioning stops
+// Firmware before 1.3 has no ECDH_RAW and answers 400 to it. Provisioning stops
 // there, says which firmware it needs, and has nothing to take back.
 func TestProvisionRefusesFirmwareWithoutECDHRaw(t *testing.T) {
 	f, srv := newFakeHEM(t)
-	f.fw130 = true
+	f.oldFW = true
 
 	_, err := runProvision(t,
 		"-hem", srv.URL, "-broker", srv.URL, "-insecure",

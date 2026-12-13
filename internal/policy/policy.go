@@ -1,5 +1,5 @@
 // Package policy holds what the client knows about raw ECDH on the device.
-// WireGuard needs the raw X25519 secret, and firmware 1.3.1 (DEV-520) returns
+// WireGuard needs the raw X25519 secret, and firmware 1.3 (DEV-520) returns
 // it for a key created with mode ECDH_RAW; that is the only identity key this
 // client makes or accepts. It depends on the SDK alone, so the window can
 // import it without pulling in the tunnel.
@@ -15,7 +15,7 @@ import (
 )
 
 // RawMode is the key mode that lets the device return the raw ECDH secret
-// for that one key (firmware 1.3.1, DEV-520). It is set only at creation.
+// for that one key (firmware 1.3, DEV-520). It is set only at creation.
 const RawMode = "ECDH_RAW"
 
 // ErrRawECDHRefused is what the HEM answers to every handshake when the
@@ -26,14 +26,13 @@ const RawMode = "ECDH_RAW"
 // offers in its place produce a usable value.
 var ErrRawECDHRefused = errors.New("the HEM refuses raw ECDH with this identity key: it was not created with mode\n" +
 	"ECDH_RAW. WireGuard needs the raw X25519 shared secret, which the device returns\n" +
-	"only for such a key (firmware 1.3.1 or later). Provision again without --kid:\n" +
+	"only for such a key (firmware 1.3 or later). Provision again without --kid:\n" +
 	"the new identity key has that mode. Its public key is new - give it to the servers")
 
 // ErrNoRawMode is the device refusing to create a key of mode ECDH_RAW:
-// firmware before 1.3.1 does not know the mode.
+// firmware before 1.3 does not know the mode.
 var ErrNoRawMode = errors.New("the HEM refused to create a key of mode ECDH_RAW: Encedo WG needs firmware\n" +
-	"1.3.1 or later. Update the firmware (the key storage of 1.3.0 is wiped by the\n" +
-	"update), then provision")
+	"1.3 or later. Update the firmware, then provision")
 
 // IsRawKey reports whether a key type as the device reports it
 // ("PKEY,ECDH,ECDH_RAW,CURVE25519") carries the ECDH_RAW flag.

@@ -49,10 +49,10 @@ and today applies to the passphrase only.
 
 ## 2. Raw ECDH for one key, not for the device (mode N1, for 1.4.x)
 
-**Done in firmware, 2026-11-20 (DEV-520, in 1.3.1):** key mode `ECDH_RAW`
+**Done in firmware, 2026-11-20 (DEV-520, in 1.3):** key mode `ECDH_RAW`
 (`ECDH_RAW,ExDSA` where the type signs). Raw ECDH is allowed when the device
 policy is on or the key has the flag; import refuses the mode. Since
-2026-12-11 Encedo WG needs 1.3.1 and uses only identity keys of this mode. The
+2026-12-11 Encedo WG uses only identity keys of this mode. The
 text below is the request as it was made.
 
 **What happens today.** WireGuard needs the raw X25519 result: Noise runs its

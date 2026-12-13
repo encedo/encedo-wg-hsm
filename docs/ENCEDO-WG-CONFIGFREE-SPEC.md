@@ -2,7 +2,7 @@
 
 Version: 2.3 (2026-12-11) · Status: ready for implementation
 Base: fork `github.com/encedo/encedo-wg-hsm` (wireguard-go with the private key held in HEM)
-HEM FW: 1.3.1 or later, 128 B `descr`; the identity key of mode `ECDH_RAW`
+HEM FW: 1.3 or later, 128 B `descr`; the identity key of mode `ECDH_RAW`
 SDK: `github.com/encedo/hem-sdk-go` — every call in §7 is implemented
 
 Changes in 1.4: self-ECDH addressed by `ext_kid` rather than `pubkey` (§4, §5);
@@ -27,7 +27,7 @@ Changes in 1.8: §6.2 step 8 adds the HEM reachability check. The endpoint
 exception was already there; the HEM's own address needs the same treatment,
 because a handshake cannot complete without it.
 
-Changes in 2.3: firmware 1.3.1. The identity key is created with mode
+Changes in 2.3: the identity key is created with mode
 `ECDH_RAW` (DEV-520), which returns the raw secret for that key whatever the
 device policy; a key without the mode is refused, and so is firmware that does
 not know it (400). No record or handshake change.
