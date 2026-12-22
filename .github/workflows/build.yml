@@ -25,7 +25,7 @@ name: Build
 #              encedo-wg-windows-<arch>/ and the .msi        (windows)
 #   dist-deb/  encedo-wg_<version>_<arch>.deb                (linux)
 #   dist-diag/ the window linked as a console program        (windows)
-#   dist-pkg/  wg-hem-gui-darwin-<arch>.pkg, unsigned         (darwin)
+#   dist-pkg/  wg-hem-gui-darwin-<arch>.pkg, unsigned here     (darwin)
 on:
   workflow_call:
     inputs:
@@ -264,9 +264,10 @@ jobs:
           if ($bad) { exit 1 }
 
       # The macOS installer: the window as an app bundle, both clients, and the
-      # launchd job that runs the privileged component. Unsigned until there is
-      # an Apple Developer account; release.yml attaches it as it is. The
-      # window needs the daemon this installs, so there is no .zip of it.
+      # launchd job that runs the privileged component. Unsigned here (ad hoc):
+      # release.yml's sign-macos job rebuilds it with the Developer ID when the
+      # Apple identities are configured, and attaches this one when they are
+      # not. The window needs the daemon this installs, so there is no .zip.
       - name: macOS installer
         if: inputs.package && matrix.goos == 'darwin'
         shell: bash

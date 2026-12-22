@@ -29,7 +29,21 @@
   tunnel's servers). The phase 2 note below asked for a test before choosing;
   this is the choice that needs no daemon of its own, and the test is still
   owed.
-- **Still open:** signing and notarisation (phase 5, the Apple account).
+- **Signing and notarisation (phase 5), written 2026-12-23, not yet run.**
+  As onchato does it, with the same Apple team ("Developer ID Application:
+  RKV SP Z O O (KNVMQ774NU)"). `build-pkg.sh` signs with the Developer ID when
+  `APPLE_SIGNING_IDENTITY` and `APPLE_INSTALLER_IDENTITY` are set - hardened
+  runtime and timestamp on both clients and the app, the `.pkg` with the
+  Installer identity - and with the App Store Connect key also notarises the
+  clients (as a zip) and the `.pkg`, staples the `.pkg` and checks it with
+  `spctl`. Without them it is the ad-hoc build as before. `release.yml` runs it
+  in the `sign-macos` job, in the `release` environment behind the reviewer,
+  when the repository variable `APPLE_SIGNING_IDENTITY` exists; the names of
+  the variables and secrets are in that job. Still missing: the Developer ID
+  Installer certificate (only the Account Holder can create it), an API key
+  for this repository, and the secrets. Locally on a Mac the same script
+  works with the identities in an unlocked keychain (at the screen, not over
+  ssh).
 
 Written 2026-09-18, after Windows shipped and before any macOS work. Nothing
 here has been run on a Mac against hardware. It is written now because the

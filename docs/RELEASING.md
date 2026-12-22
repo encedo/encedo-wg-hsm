@@ -29,9 +29,11 @@ What the draft gets: two downloads per platform, named by one scheme.
 The names carry no version - it is inside every package - so a link to a file
 stays the same from one release to the next. The Debian package is still called
 `encedo-wg` to `apt`; only the file is named for the download. Every Windows
-file in a release is signed. The macOS `.pkg` is not: there is no Apple
-Developer account yet. Since 0.9.4 it replaces the `.zip` of the window, which
-talks to the launchd daemon only the `.pkg` installs.
+file in a release is signed. The macOS `.pkg` and the macOS clients are signed
+and notarised by the `sign-macos` job once the Apple identities are configured
+(MACOS.md, "Where it stands"); until then the job is skipped and they ship
+unsigned. Since 0.9.4 the `.pkg` replaces the `.zip` of the window, which talks
+to the launchd daemon only the `.pkg` installs.
 
 ## The order, which matters more than it looks
 

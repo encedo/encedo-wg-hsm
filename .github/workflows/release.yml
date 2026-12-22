@@ -266,13 +266,154 @@ jobs:
           path: dist-gui/
           retention-days: 7
 
+  # macOS: Developer ID, notarisation and stapling, as onchato does it - the
+  # same Apple team (docs/MACOS.md, phase 5). Switched on by the repository
+  # VARIABLE APPLE_SIGNING_IDENTITY; without it this job is skipped and the
+  # release carries the unsigned .pkg exactly as before.
+  #
+  #   variables (identifiers, not secrets):
+  #     APPLE_SIGNING_IDENTITY    "Developer ID Application: <company> (<TEAMID>)"
+  #     APPLE_INSTALLER_IDENTITY  "Developer ID Installer: <company> (<TEAMID>)"
+  #     APPLE_API_ISSUER          App Store Connect issuer id
+  #     APPLE_API_KEY             App Store Connect key id
+  #   secrets in the `release` environment:
+  #     APPLE_CERTIFICATE           one .p12 holding both identities, base64
+  #                                 on one line
+  #     APPLE_CERTIFICATE_PASSWORD
+  #     APPLE_API_KEY_P8            the .p8 file's text
+  #
+  # In the release environment, behind the same reviewer as Windows: the .p12
+  # is a real private key in GitHub, which is the owner's decision recorded in
+  # MACOS.md, and it is spent nowhere else. It rebuilds the installers from
+  # the unsigned cells' own binaries with packaging/macos/build-pkg.sh - the
+  # same script, so the two cannot drift - and signs, notarises and staples
+  # on the way.
+  sign-macos:
+    name: Sign for macOS
+    needs: build
+    if: >-
+      needs.build.result == 'success' &&
+      vars.APPLE_SIGNING_IDENTITY != '' &&
+      startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      # For the script, the Info.plist template, the launchd job and the icon.
+      # Deep, so the stamp build-pkg.sh checks is the one the binaries carry.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download the unsigned builds
+        uses: actions/download-artifact@v8
+        with:
+          pattern: encedo-wg-darwin-*
+          merge-multiple: true
+          path: .
+
+      # A throwaway keychain, unlocked for the run and named to codesign and
+      # pkgbuild explicitly. The login keychain of a runner - or of a Mac over
+      # ssh - is locked, and codesign then fails with errSecInternalComponent.
+      # Every other value is required once the identity is set, and its
+      # absence fails here by name.
+      - name: Keychain and API key
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASS: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          INSTALLER: ${{ vars.APPLE_INSTALLER_IDENTITY }}
+          ISSUER: ${{ vars.APPLE_API_ISSUER }}
+          KEY_ID: ${{ vars.APPLE_API_KEY }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "$CERT" ]      || missing="$missing APPLE_CERTIFICATE(secret)"
+          [ -n "$CERT_PASS" ] || missing="$missing APPLE_CERTIFICATE_PASSWORD(secret)"
+          [ -n "$P8" ]        || missing="$missing APPLE_API_KEY_P8(secret)"
+          [ -n "$INSTALLER" ] || missing="$missing APPLE_INSTALLER_IDENTITY(variable)"
+          [ -n "$ISSUER" ]    || missing="$missing APPLE_API_ISSUER(variable)"
+          [ -n "$KEY_ID" ]    || missing="$missing APPLE_API_KEY(variable)"
+          if [ -n "$missing" ]; then
+            echo "::error::APPLE_SIGNING_IDENTITY is set but these are not:$missing"
+            exit 1
+          fi
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpass="$(openssl rand -hex 16)"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 7200 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          printf '%s' "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASS" \
+            -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productsign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$kcpass" "$kc" > /dev/null
+          # In the search list too, or codesign finds the identity and not
+          # the intermediate certificates that complete its chain.
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v "$kc"
+          key="$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          printf '%s\n' "$P8" > "$key"
+          chmod 600 "$key"
+          {
+            echo "APPLE_KEYCHAIN=$kc"
+            echo "APPLE_INSTALLER_IDENTITY=$INSTALLER"
+            echo "APPLE_API_ISSUER=$ISSUER"
+            echo "APPLE_API_KEY=$KEY_ID"
+            echo "APPLE_API_KEY_PATH=$key"
+          } >> "$GITHUB_ENV"
+
+      # Both architectures here: the arm64 runner checks the stamp of the one
+      # it can run, as the unsigned cells do. An artifact loses the executable
+      # bit, so it is put back first.
+      - name: Build, sign and notarise the installers
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          chmod 755 dist/*-darwin-* dist-gui/*-darwin-*
+          rm -rf dist-pkg
+          for a in arm64 amd64; do
+            packaging/macos/build-pkg.sh "$a"
+          done
+          ls -l dist-pkg dist
+
+      - name: Remove the keychain and the key
+        if: always()
+        run: |
+          [ -z "${APPLE_KEYCHAIN:-}" ] || security delete-keychain "$APPLE_KEYCHAIN" || true
+          rm -f "${APPLE_API_KEY_PATH:-/nonexistent}"
+
+      # The installers and the loose clients, both signed: publish takes the
+      # clients' tarballs from here too when this job ran.
+      - name: Upload the signed build
+        uses: actions/upload-artifact@v7
+        with:
+          name: encedo-wg-darwin-signed
+          path: |
+            dist-pkg/
+            dist/*-darwin-*
+          retention-days: 7
+
   # The release's files, into the draft. Everything above has to have
   # succeeded: a draft missing a platform looks finished, and the person
-  # publishing it would have to notice what is not there.
+  # publishing it would have to notice what is not there. sign-macos may be
+  # skipped (no Apple identity configured) but must not have failed - hence
+  # the explicit results instead of the default success() check, which a
+  # skipped need would turn into a skipped publish.
   publish:
     name: attach to the draft
-    needs: [draft, build, sign]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [draft, build, sign, sign-macos]
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.draft.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.sign.result == 'success' &&
+      (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -286,7 +427,8 @@ jobs:
           sparse-checkout: LICENSE
           sparse-checkout-cone-mode: false
 
-      # Linux and macOS go out as built; nothing on them is signed yet.
+      # Linux goes out as built. macOS as built too unless sign-macos ran, in
+      # which case its signed files are laid over the unsigned ones below.
       - name: Download the Linux builds
         uses: actions/download-artifact@v8
         with:
@@ -299,6 +441,15 @@ jobs:
         with:
           pattern: encedo-wg-darwin-*
           merge-multiple: true
+          path: in
+
+      # Same layout as the unsigned download (dist-pkg/, dist/), so it simply
+      # replaces those files: the installers and the loose clients.
+      - name: Download the signed macOS build
+        if: needs.sign-macos.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: encedo-wg-darwin-signed
           path: in
 
       - name: Download the signed Windows build
