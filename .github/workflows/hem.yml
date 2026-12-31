@@ -6,8 +6,9 @@ name: HEM
 # this asks the device, so a firmware update that changes an answer shows up
 # here the next night rather than in somebody's tunnel.
 #
-# The device is wg-tester-ci.playground.ence.do, a firmware simulator kept for
-# this workflow alone - the test wipes every WG:* record on it, and a second
+# The device is wg-tester2-ci.playground.ence.do, a firmware 1.4 simulator
+# (since 2026-12-31; wg-tester-ci runs 1.3.1, where the profile tests skip or
+# shrink) kept for this workflow alone - the test wipes every WG:* record on it, and a second
 # user of the same device would make runs fail for reasons that are not in the
 # code. Its passphrase is the HEM_CI_PASSPHRASE secret of the hem-ci
 # environment, which only main may use: a run from any other branch is refused
@@ -58,7 +59,7 @@ jobs:
       # developer's machine and wrong here: a green run that tested nothing.
       - name: End to end
         env:
-          WG_HEM_URL: https://wg-tester-ci.playground.ence.do
+          WG_HEM_URL: https://wg-tester2-ci.playground.ence.do
           HEM_CI_PASSPHRASE: ${{ secrets.HEM_CI_PASSPHRASE }}
         run: |
           if [ -z "$HEM_CI_PASSPHRASE" ]; then

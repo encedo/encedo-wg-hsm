@@ -420,7 +420,8 @@ let it end. With no terminal and no phone the session still just ends.
 
 - **`.github/workflows/hem.yml` runs the commands against a real HEM**
   (`cmd/wg-hem/hemci_test.go`, build tag `hemci`) on every push to `main`,
-  nightly and by hand: `wg-tester-ci.playground.ence.do`, passphrase in the
+  nightly and by hand: `wg-tester2-ci.playground.ence.do` (firmware 1.4, since
+  2026-12-31), passphrase in the
   `hem-ci` environment, which only `main` may use. The test wipes every WG:*
   record on the device it is given, so run it locally only against a HEM kept
   for testing:

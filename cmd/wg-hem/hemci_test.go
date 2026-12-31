@@ -11,7 +11,7 @@
 // It wipes every WG:* record on the device it is pointed at. Run it only
 // against a HEM kept for it:
 //
-//	WG_HEM_URL=https://wg-tester-ci.playground.ence.do HEM_CI_PASSPHRASE=... \
+//	WG_HEM_URL=https://wg-tester2.playground.ence.do HEM_CI_PASSPHRASE=... \
 //	  go test -tags hemci -run TestHEM -v ./cmd/wg-hem
 //
 // .github/workflows/hem.yml runs it with the passphrase from the hem-ci
