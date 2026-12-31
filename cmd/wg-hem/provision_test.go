@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,8 @@ import (
 	"github.com/encedo/encedo-wg-hsm/internal/descr"
 	"github.com/encedo/encedo-wg-hsm/internal/mac"
 	"github.com/encedo/encedo-wg-hsm/internal/policy"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
+	"github.com/encedo/encedo-wg-hsm/internal/provision"
 )
 
 // fakeHEM is enough of the device to run provisioning end to end: it records
@@ -63,6 +66,13 @@ type fakeHEM struct {
 	oldFW bool
 	ifRaw bool
 	modes []string
+
+	// fw13 is firmware 1.3: it knows ECDH_RAW but not DESCR_RO, ignores a mode
+	// longer than 16 characters (so "ECDH_RAW,DESCR_RO" makes a plain key) and
+	// stores at most 128 bytes of descr. Without it the fake is 1.4. ifRO is
+	// the identity key's DESCR_RO flag.
+	fw13 bool
+	ifRO bool
 }
 
 type importCall struct {
@@ -70,6 +80,20 @@ type importCall struct {
 	label  string
 	pubKey []byte
 	descr  []byte
+}
+
+// ifType is the identity key's type string as the device reports it: a key
+// made by create carries ATT, DESCR_RO right after it.
+func (f *fakeHEM) ifType() string {
+	flags := []string{"ATT"}
+	if f.ifRO {
+		flags = append(flags, "DESCR_RO")
+	}
+	flags = append(flags, "PKEY", "ECDH")
+	if f.ifRaw {
+		flags = append(flags, "ECDH_RAW")
+	}
+	return strings.Join(append(flags, "CURVE25519"), ",")
 }
 
 // peerKID mirrors the device: the identifier is the leading 16 bytes of the
@@ -100,13 +124,9 @@ func (f *fakeHEM) search(w http.ResponseWriter, r *http.Request) {
 	}
 	var list []entry
 	switch string(pattern) {
-	case descr.MagicInterface:
+	case descr.MagicInterface, profile.Magic:
 		if d, ok := f.stored[f.ifKID]; ok && bytes.HasPrefix(d, pattern) {
-			typ := "PKEY,ECDH,CURVE25519"
-			if f.ifRaw {
-				typ = "PKEY,ECDH,ECDH_RAW,CURVE25519"
-			}
-			list = append(list, entry{KID: f.ifKID, Label: f.ifLabel, Type: typ,
+			list = append(list, entry{KID: f.ifKID, Label: f.ifLabel, Type: f.ifType(),
 				Descr: base64.StdEncoding.EncodeToString(d)})
 		}
 	case descr.MagicPeer:
@@ -215,7 +235,27 @@ func (f *fakeHEM) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		f.ifRaw = mode == "ECDH_RAW"
+		d := []byte(nil)
+		if s, ok := body["descr"].(string); ok && s != "" {
+			d, _ = base64.StdEncoding.DecodeString(s)
+		}
+		limit := 255
+		if f.fw13 {
+			limit = 128
+			if len(mode) > 16 {
+				mode = "" // ignored, as 1.3 does
+			}
+		}
+		if len(d) > limit {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		names := strings.Split(mode, ",")
+		f.ifRaw = slices.Contains(names, "ECDH_RAW")
+		f.ifRO = slices.Contains(names, "DESCR_RO")
+		if d != nil {
+			f.stored[f.ifKID] = d
+		}
 		f.ifLabel, _ = body["label"].(string)
 		io.WriteString(w, `{"kid":"`+f.ifKID+`"}`)
 	case strings.HasPrefix(r.URL.Path, "/api/keymgmt/get/"):
@@ -232,10 +272,7 @@ func (f *fakeHEM) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		typ := "ECDH,CURVE25519"
 		if kid == f.ifKID {
-			typ = "PKEY,ECDH,CURVE25519"
-			if f.ifRaw {
-				typ = "PKEY,ECDH,ECDH_RAW,CURVE25519"
-			}
+			typ = f.ifType()
 		}
 		io.WriteString(w, `{"pubkey":"`+b64(key)+`","type":"`+typ+`","updated":1}`)
 	case r.URL.Path == "/api/keymgmt/import":
@@ -276,6 +313,10 @@ func (f *fakeHEM) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/keymgmt/update":
 		body := f.body(r)
 		kid, _ := body["kid"].(string)
+		if _, hasDescr := body["descr"]; hasDescr && kid == f.ifKID && f.ifRO {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
 		f.updates = append(f.updates, body)
 		d, _ := base64.StdEncoding.DecodeString(body["descr"].(string))
 		// A peer's record lives with its import, so an update has to land there
@@ -369,7 +410,7 @@ func TestProvisionWritesAnAuthenticatedTree(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	out, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-dns", "10.0.0.1",
 		"-mtu", "1380",
@@ -507,7 +548,7 @@ func TestProvisionWrapsThePSKUnderSelfECDH(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	out, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-psk", "generate",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=0.0.0.0/0",
@@ -597,7 +638,7 @@ func TestProvisionValidatesBeforeTouchingTheDevice(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"-hem", srv.URL, "-broker", srv.URL, "-insecure"}, tc.args...)
+			args := append([]string{"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable"}, tc.args...)
 			_, err := runProvision(t, args...)
 			if err == nil {
 				t.Fatal("expected rejection")
@@ -635,7 +676,7 @@ func TestProvisionRemovesTheIdentityKeyItCouldNotFinish(t *testing.T) {
 	f.refuseImport = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
 	if err == nil {
@@ -655,7 +696,7 @@ func TestProvisionCreatesAnECDHRawKey(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24"); err != nil {
 		t.Fatalf("provision: %v", err)
@@ -675,7 +716,7 @@ func TestProvisionRefusesFirmwareWithoutECDHRaw(t *testing.T) {
 	f.oldFW = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
 	if !errors.Is(err, policy.ErrNoRawMode) {
@@ -699,7 +740,7 @@ func TestProvisionRefusesAReusedKeyWithoutECDHRaw(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
 		"-kid", f.ifKID,
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
@@ -723,7 +764,7 @@ func TestProvisionLeavesAReusedIdentityKeyAlone(t *testing.T) {
 	f.ifRaw = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
 		"-kid", f.ifKID,
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
@@ -735,5 +776,125 @@ func TestProvisionLeavesAReusedIdentityKeyAlone(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.deleted) != 0 {
 		t.Fatalf("a key passed with --kid must survive; deleted = %v", f.deleted)
+	}
+}
+
+// A locked profile has its own refusals, all before the device is touched:
+// what a description written once at creation cannot hold.
+func TestProvisionLockedValidatesBeforeTouchingTheDevice(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	peer := "pubkey=" + peerKeyA + ",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24"
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"reused key", []string{"-kid", f.ifKID, "-peer", peer}, "cannot reuse a key"},
+		{"psk", []string{"-psk", "generate", "-peer", peer}, "no pre-shared key"},
+		{"adopt", []string{"-adopt", "-peer", peer}, "nothing to adopt"},
+		{"duplicate peer", []string{"-peer", peer, "-peer", peer}, "repeats a public key"},
+		{"over 255 bytes", []string{"-peer", peer + strings.Repeat(",allowed-ips=10.0.0.0/24", 32)},
+			"over the 255-byte limit"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+				"-address", "10.0.0.7/32"}, tc.args...)
+			_, err := runProvision(t, args...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.modes) != 0 || len(f.stored) != 0 {
+				t.Error("a rejected command must not have reached the device")
+			}
+		})
+	}
+}
+
+// The default: one create with the whole profile as the key's description and
+// mode ECDH_RAW,DESCR_RO, nothing imported, nothing updated, and the profile
+// read back by verify as a locked one.
+func TestProvisionWritesALockedProfile(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	out, err := runProvision(t,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-address", "10.0.0.7/32", "-dns", "10.0.0.1",
+		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24,keepalive=25",
+		"-peer", "pubkey="+peerKeyB+",endpoint=vpn.example.com:51820,allowed-ips=0.0.0.0/0")
+	if err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	f.mu.Lock()
+	modes, imports, updates := f.modes, len(f.imported), len(f.updates)
+	stored := f.stored[f.ifKID]
+	f.mu.Unlock()
+	if len(modes) != 1 || modes[0] != "ECDH_RAW,DESCR_RO" {
+		t.Errorf("create modes = %q, want one ECDH_RAW,DESCR_RO", modes)
+	}
+	if imports != 0 || updates != 0 {
+		t.Errorf("%d imports, %d updates - a locked profile is one create", imports, updates)
+	}
+	p, err := profile.Decode(stored)
+	if err != nil {
+		t.Fatalf("stored profile: %v", err)
+	}
+	if len(p.Peers) != 2 || p.Peers[1].Endpoint.Host != "vpn.example.com" || p.Peers[0].Keepalive != 25 {
+		t.Errorf("stored profile %+v", p)
+	}
+	if want := base64.StdEncoding.EncodeToString(f.ifPub[:]); strings.TrimSpace(out) != want {
+		t.Errorf("stdout %q, want the public key %s", out, want)
+	}
+
+	vout, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	for _, want := range []string{"interface.locked true", "peer.1.endpoint vpn.example.com:51820",
+		"interface.dns 10.0.0.1"} {
+		if !strings.Contains(vout, want) {
+			t.Errorf("verify output lacks %q:\n%s", want, vout)
+		}
+	}
+}
+
+// Firmware 1.3 ignores the 17-character mode and makes a plain key: the
+// profile is read back without DESCR_RO, so the key is deleted again and the
+// firmware named.
+func TestProvisionLockedRefusesFirmware13(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	f.fw13 = true
+	_, err := runProvision(t,
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-address", "10.0.0.7/32",
+		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
+	if !errors.Is(err, provision.ErrNoLockedMode) {
+		t.Fatalf("err = %v, want firmware 1.4 named", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.deleted) != 1 || f.deleted[0] != f.ifKID {
+		t.Errorf("the plain key should have been deleted; deleted = %v", f.deleted)
+	}
+}
+
+// Peers of a locked profile cannot change: the command says so before asking
+// the device to write anything.
+func TestPeerRefusesALockedProfile(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	if _, err := runProvision(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure",
+		"-address", "10.0.0.7/32",
+		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runCmd(t, cmdPeer, "", "remove", "-hem", srv.URL, "-broker", srv.URL, "-insecure", "-pubkey", peerKeyA)
+	if err == nil || !strings.Contains(err.Error(), "is locked") {
+		t.Fatalf("err = %v, want the profile called locked", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.updates) != 0 {
+		t.Errorf("%d updates", len(f.updates))
 	}
 }

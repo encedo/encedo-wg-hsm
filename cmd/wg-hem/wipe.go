@@ -5,10 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	hem "github.com/encedo/hem-sdk-go"
 
 	"github.com/encedo/encedo-wg-hsm/internal/descr"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
 )
 
@@ -24,12 +26,14 @@ func cmdWipe(args []string) error {
 	dev := addDeviceFlags(fs)
 	yes := fs.Bool("yes", false, "skip the confirmation prompt")
 	peersOnly := fs.Bool("peers-only", false, "delete the peer records but keep the identity key")
+	onlyKID := fs.String("kid", "", "delete only this locked profile (its identity key)")
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: wg-hem wipe [flags]
 
-Deletes the WG:* records this client uses. Without --peers-only that includes
-the identity key, whose private half exists only inside the device: once it is
-gone the interface has a different public key and every peer must be told.
+Deletes the WG:* records this client uses and the locked profiles. Without
+--peers-only that includes the identity keys, whose private half exists only
+inside the device: once one is gone the interface has a different public key
+and every peer must be told. --kid deletes one locked profile alone.
 
 Flags:
 `)
@@ -57,8 +61,25 @@ Flags:
 	if err != nil {
 		return err
 	}
+	profiles, err := listRecords(ctx, client, auth, profile.Magic)
+	if err != nil {
+		return err
+	}
+	ifs = append(ifs, profiles...)
 	if *peersOnly {
 		ifs = nil
+	}
+	if *onlyKID != "" {
+		var one []hem.KeyEntry
+		for _, e := range profiles {
+			if e.KID == strings.ToLower(*onlyKID) {
+				one = append(one, e)
+			}
+		}
+		if len(one) == 0 {
+			return failf(exitUsage, "--kid %s: no locked profile with that key id", *onlyKID)
+		}
+		ifs, peers = one, nil
 	}
 	if len(ifs)+len(peers) == 0 {
 		fmt.Fprintln(os.Stderr, "Nothing to wipe: the device holds no WG:* records.")

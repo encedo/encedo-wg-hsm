@@ -1,6 +1,6 @@
 # Encedo HEM × WireGuard — Config-Free Client (Implementation Specification)
 
-Version: 2.3 (2026-12-11) · Status: ready for implementation
+Version: 2.4 (2026-12-31) · Status: implemented; since Encedo WG 1.0 the editable form (`wg-hem provision --editable`)
 Base: fork `github.com/encedo/encedo-wg-hsm` (wireguard-go with the private key held in HEM)
 HEM FW: 1.3 or later, 128 B `descr`; the identity key of mode `ECDH_RAW`
 SDK: `github.com/encedo/hem-sdk-go` — every call in §7 is implemented
@@ -26,6 +26,12 @@ supported build target (dropped in 2.2).
 Changes in 1.8: §6.2 step 8 adds the HEM reachability check. The endpoint
 exception was already there; the HEM's own address needs the same treatment,
 because a handshake cannot complete without it.
+
+Changes in 2.4: this tree of records is no longer the default. Encedo WG 1.0
+provisions a locked profile - the whole configuration in the identity key's own
+read-only `descr` (firmware 1.4, `DESCR_RO`), see `WG-CONFIG-TLV.md`, "In a HEM
+key". The records here stay readable and editable for modules provisioned this
+way and for configurations that need a pre-shared key. No record changed.
 
 Changes in 2.3: the identity key is created with mode
 `ECDH_RAW` (DEV-520), which returns the raw secret for that key whatever the

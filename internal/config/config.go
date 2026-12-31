@@ -16,6 +16,7 @@ import (
 
 	"github.com/encedo/encedo-wg-hsm/internal/descr"
 	"github.com/encedo/encedo-wg-hsm/internal/mac"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
 // PSKContextPrefix domain-separates the key that wraps a pre-shared key from any
@@ -65,6 +66,14 @@ type Tree struct {
 
 	// Peers are in PEER_REF order, which is the failover priority.
 	Peers []Peer
+
+	// Locked is a profile in the identity key's own read-only descr
+	// (locked.go) rather than a tree of records: there is no MAC and no peer
+	// key in the device, IfRaw and each Peer.Raw are zero, and nothing about
+	// it can be changed - a new profile is a new identity. Profile holds the
+	// record as the device returned it.
+	Locked  bool
+	Profile []byte
 }
 
 // Load finds the configuration in the device, resolves it, and verifies its MAC.
@@ -74,7 +83,7 @@ type Tree struct {
 // choose is consulted only when the device holds more than one identity, and may
 // be nil where there is nobody to ask - see ChooseFunc.
 func Load(ctx context.Context, c *hem.Client, tok TokenFunc, choose ChooseFunc) (*Tree, error) {
-	ifEntries, err := search(ctx, c, tok, descr.MagicInterface)
+	ifEntries, err := searchAll(ctx, c, tok)
 	if err != nil {
 		return nil, err
 	}
@@ -89,6 +98,9 @@ func Load(ctx context.Context, c *hem.Client, tok TokenFunc, choose ChooseFunc) 
 // arrived at. Everything from here on knows exactly which identity it is working
 // on, which is why the choosing lives entirely above it.
 func loadFrom(ctx context.Context, c *hem.Client, tok TokenFunc, entry hem.KeyEntry, ring keyring) (*Tree, error) {
+	if profile.IsProfile(entry.Descr) {
+		return loadProfile(ctx, tok, entry, ring)
+	}
 	t := &Tree{IfKID: entry.KID, IfLabel: entry.Label}
 
 	// The identity's own scope is asked for first, before the public keys are

@@ -102,10 +102,19 @@ resolver may be behind the tunnel that the answer is needed to build.
 
 ## `wg-hem` — no config file at all
 
-The addresses, peers, routes, DNS and MTU live in the HEM beside the keys, under
-a single MAC computed inside the device. Nothing is written to disk, and altering
-the stored routing is detectable rather than merely unprofitable. Full
-specification: [ENCEDO-WG-CONFIGFREE-SPEC.md](ENCEDO-WG-CONFIGFREE-SPEC.md).
+The addresses, peers, routes, DNS and MTU live in the HEM, and nothing is written
+to disk. Since 1.0 a configuration is a **locked VPN profile**: the whole of it in
+the description of its own identity key, written when the key is made and kept
+read-only by the device for the life of the key (firmware 1.4, key mode
+`DESCR_RO`). Nobody can change it afterwards - not the user, not a token that may
+update keys; a different configuration is a new profile with a new key. One HEM
+can hold several profiles; the window lists them. Up to three or four peers fit
+in a profile's 255 bytes. Format: [WG-CONFIG-TLV.md](WG-CONFIG-TLV.md).
+
+The editable form from before 1.0 is still there with `--editable`: the records
+of [ENCEDO-WG-CONFIGFREE-SPEC.md](ENCEDO-WG-CONFIGFREE-SPEC.md) under a MAC
+computed inside the device, whose peers `wg-hem peer` can change and which can
+carry a pre-shared key. Modules provisioned that way keep working.
 
 ### Start from a file you already have
 
@@ -125,8 +134,9 @@ server:
   That is the one line that changes on the far side; the client's address does
   not, so `AllowedIPs` there stays as it is.
 - **A `PresharedKey` in the file is refused, not carried.** One that has sat in a
-  file is already out; provision with `-psk generate` and give the server the new
-  one.
+  file is already out. A locked profile carries no pre-shared key in this
+  release; for one, provision with `--editable --psk generate` and give the
+  server the new key.
 
 `wg-quick`'s own directives — `PostUp`, `PreUp`, `PostDown`, `PreDown`, `Table`,
 `SaveConfig`, `FwMark` — are refused rather than ignored. This client runs no
@@ -149,11 +159,14 @@ wg-hem provision \
   --mtu 1420
 ```
 
-Repeat `--peer` for failover candidates; the order is the priority. A pre-shared
-key comes from the infrastructure over stdin (`--psk -`) or is generated locally
-(`--psk generate`), never from the command line, where it would sit in the
-process list. Hand the printed public key to whoever runs the other end — the far
-side sees an ordinary WireGuard peer.
+Repeat `--peer` for failover candidates; the order is the priority. Hand the
+printed public key to whoever runs the other end — the far side sees an ordinary
+WireGuard peer. `--label` names the profile (the key's label, which stays
+changeable); the window shows profiles by it.
+
+With `--editable` a pre-shared key comes from the infrastructure over stdin
+(`--psk -`) or is generated locally (`--psk generate`), never from the command
+line, where it would sit in the process list.
 
 If provisioning cannot finish, it removes the identity key it created rather than
 leaving a key no record names and `wipe` cannot find.
@@ -172,9 +185,10 @@ sudo wg-hem down
 ### Inspect and maintain
 
 ```bash
-wg-hem verify                     # re-check the MAC and print the configuration
-wg-hem peer add|remove|update     # re-authenticates the whole tree
-wg-hem wipe                       # remove the WG:* records (typed confirmation)
+wg-hem verify                     # print the configuration (and re-check the MAC of a tree)
+wg-hem peer add|remove|update     # --editable trees only; re-authenticates the whole tree
+wg-hem wipe                       # remove every profile and WG:* record (typed confirmation)
+wg-hem wipe --kid <KID>           # remove one locked profile
 wg-hem version                    # the release this binary was built from
 ```
 

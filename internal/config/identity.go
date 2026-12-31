@@ -10,6 +10,7 @@ import (
 	hem "github.com/encedo/hem-sdk-go"
 
 	"github.com/encedo/encedo-wg-hsm/internal/descr"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
 // A device may hold several interface records - several private keys, each with
@@ -43,6 +44,11 @@ type Identity struct {
 	// Created is when the device says the key was made, and is what the list is
 	// ordered by - see describe.
 	Created int64
+
+	// Locked is a profile in the key's own read-only descr (locked.go)
+	// rather than a tree of records. Like Addrs it is what the record looks
+	// like, not yet checked: LoadIdentity checks the key's flags.
+	Locked bool
 }
 
 // ChooseFunc is asked which identity to use, and only when there is a real
@@ -61,7 +67,7 @@ type ChooseFunc func([]Identity) (kid string, err error)
 // claim about what exists, which is exactly what a person is being asked to
 // choose from.
 func Identities(ctx context.Context, c *hem.Client, tok TokenFunc) ([]Identity, error) {
-	entries, err := search(ctx, c, tok, descr.MagicInterface)
+	entries, err := searchAll(ctx, c, tok)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +101,7 @@ func LoadIdentityWithKeys(ctx context.Context, c *hem.Client, tok TokenFunc, ifK
 }
 
 func loadNamed(ctx context.Context, c *hem.Client, tok TokenFunc, ifKID string, ring keyring) (*Tree, error) {
-	entries, err := search(ctx, c, tok, descr.MagicInterface)
+	entries, err := searchAll(ctx, c, tok)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +110,7 @@ func loadNamed(ctx context.Context, c *hem.Client, tok TokenFunc, ifKID string, 
 			return loadFrom(ctx, c, tok, e, ring)
 		}
 	}
-	return nil, fmt.Errorf("the device holds no %s record for identity %s", descr.MagicInterface, ifKID)
+	return nil, fmt.Errorf("the device holds no configuration (profile or %s record) for identity %s", descr.MagicInterface, ifKID)
 }
 
 // describe turns what search returned into what a person can choose between,
@@ -124,7 +130,12 @@ func describe(entries []hem.KeyEntry) []Identity {
 	ids := make([]Identity, 0, len(entries))
 	for _, e := range entries {
 		id := Identity{KID: e.KID, Label: e.Label, Created: e.Created}
-		if raw, err := descr.Normalize(e.Descr); err == nil {
+		if profile.IsProfile(e.Descr) {
+			id.Locked = true
+			if p, err := profile.Decode(e.Descr); err == nil {
+				id.Addrs = p.Addrs
+			}
+		} else if raw, err := descr.Normalize(e.Descr); err == nil {
 			if iface, err := descr.DecodeInterface(raw[:]); err == nil {
 				id.Addrs = iface.Addrs
 			}
@@ -146,8 +157,7 @@ func describe(entries []hem.KeyEntry) []Identity {
 func pick(entries []hem.KeyEntry, choose ChooseFunc) (hem.KeyEntry, error) {
 	switch len(entries) {
 	case 0:
-		return hem.KeyEntry{}, fmt.Errorf("no %s record in the device - run `wg-hem provision` first",
-			descr.MagicInterface)
+		return hem.KeyEntry{}, fmt.Errorf("no VPN profile in the device - run `wg-hem provision` first")
 	case 1:
 		return entries[0], nil
 	}

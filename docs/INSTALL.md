@@ -26,11 +26,13 @@ on macOS, an unsigned `.pkg` - and `wg-hem-cli-<platform>`, the two clients alon
 tar xzf wg-hem-cli-linux-arm64.tar.gz    # wg-hem-cli-linux-arm64/{wg-hem,wg-quick-encedo}
 ```
 
-**Firmware 1.3 or later.** The configuration records are 128 bytes, and
-WireGuard needs the raw X25519 shared secret from the identity key, which the
-device returns only for a key created with mode `ECDH_RAW`. `wg-hem provision`
-creates the key that way and checks it before it writes anything; an identity
-key made without the mode can not gain it, so provision a new one. A configuration written by an older build
+**Firmware 1.4 or later.** A configuration is a locked profile in the
+description of its identity key, which 1.4 keeps read-only and lets be 255
+bytes; WireGuard also needs the raw X25519 shared secret, which the device
+returns only for a key created with mode `ECDH_RAW`. `wg-hem provision` creates
+the key that way and checks both before anything is used. On firmware 1.3,
+`wg-hem provision --editable` writes the older, editable tree of records
+instead. A configuration written by an older build
 for the 64-byte firmware can not be read; remove it with `wg-hem wipe` and
 provision again.
 

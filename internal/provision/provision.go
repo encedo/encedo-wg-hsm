@@ -58,6 +58,12 @@ type Params struct {
 	// Adopt reuses a peer already in the device even when its stored settings
 	// differ from the ones asked for.
 	Adopt bool
+
+	// Editable writes the tree of WG:if:/WG:pr: records, which `wg-hem peer`
+	// can change later and which takes a pre-shared key. Without it - the
+	// default since 1.0 - the configuration is a locked profile in the
+	// identity key's own read-only description (locked.go, firmware 1.4).
+	Editable bool
 }
 
 // Expect is what a run with these parameters will ask the device for, so that
@@ -70,6 +76,10 @@ type Params struct {
 // A new identity key's own keymgmt:use:<kid> cannot be in it, since the KID is
 // the device's answer to keymgmt:gen; that is the second approval.
 func Expect(p Params) []string {
+	if !p.Editable {
+		// A locked profile is one create; the read-back is a search.
+		return []string{"keymgmt:gen", "keymgmt:search"}
+	}
 	scopes := []string{"keymgmt:get", "keymgmt:imp", "keymgmt:upd"}
 	if p.KID == "" {
 		return append(scopes, "keymgmt:gen")
@@ -92,6 +102,9 @@ type Result struct {
 
 	// Server is the entry an administrator has to add at the far end.
 	Server handoff.Peer
+
+	// Locked says the configuration went in as a locked profile.
+	Locked bool
 }
 
 // Validate reports what is wrong with a set of parameters before any of it
@@ -106,6 +119,12 @@ func (p Params) Validate() error {
 	}
 	if len(p.Peers) == 0 {
 		return session.Fail(session.KindUsage, "at least one peer is required")
+	}
+	if !p.Editable {
+		if p.MTU < 0 || p.MTU > 65535 || p.ListenPort < 0 || p.ListenPort > 65535 {
+			return session.Fail(session.KindUsage, "MTU or listen port out of range")
+		}
+		return p.validateLocked()
 	}
 	if len(p.Peers) > mac.MaxPeers {
 		return session.Fail(session.KindUsage,
@@ -179,6 +198,9 @@ func Run(ctx context.Context, client *hem.Client, auth *session.Auth, p Params, 
 	}
 	if err := p.Validate(); err != nil {
 		return Result{}, Cleanup{}, err
+	}
+	if !p.Editable {
+		return runLocked(ctx, client, auth, p, notify)
 	}
 
 	ifKID := p.KID

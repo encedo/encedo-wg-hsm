@@ -45,7 +45,11 @@ Flags:
 	}
 	defer auth.Wipe()
 
-	fmt.Fprintln(os.Stderr, "Configuration verified: the stored records are the ones that were provisioned.")
+	if tree.Locked {
+		fmt.Fprintln(os.Stderr, "Profile verified: it is in the identity key's own description, which the HEM keeps read-only.")
+	} else {
+		fmt.Fprintln(os.Stderr, "Configuration verified: the stored records are the ones that were provisioned.")
+	}
 	dumpTree(tree)
 	reportRunningPeer(tree)
 	return nil
@@ -108,7 +112,11 @@ func dumpTree(t *config.Tree) {
 	if t.Iface.ListenPort != 0 {
 		fmt.Printf("interface.listen-port %d\n", t.Iface.ListenPort)
 	}
-	fmt.Printf("interface.mac %x\n", t.Iface.MAC)
+	if t.Locked {
+		fmt.Printf("interface.locked true\n")
+	} else {
+		fmt.Printf("interface.mac %x\n", t.Iface.MAC)
+	}
 
 	for i, p := range t.Peers {
 		// The index is the failover priority, which is what the reference order

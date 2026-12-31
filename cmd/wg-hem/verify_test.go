@@ -49,7 +49,7 @@ func runVerify(t *testing.T, args ...string) (stdout string, err error) {
 func provisionInto(t *testing.T, srv string, extra ...string) {
 	t.Helper()
 	args := append([]string{
-		"-hem", srv, "-broker", srv, "-insecure",
+		"-hem", srv, "-broker", srv, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey=" + peerKeyA + ",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24,keepalive=25,label=hq",
 		"-peer", "pubkey=" + peerKeyB + ",endpoint=vpn.example.com:51820,allowed-ips=0.0.0.0/0,label=backup",
@@ -63,7 +63,7 @@ func provisionInto(t *testing.T, srv string, extra ...string) {
 func provisionWithPSK(t *testing.T, srv string) {
 	t.Helper()
 	if _, err := runProvision(t,
-		"-hem", srv, "-broker", srv, "-insecure",
+		"-hem", srv, "-broker", srv, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-psk", "generate",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=0.0.0.0/0,label=hq",

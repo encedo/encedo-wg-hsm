@@ -25,6 +25,8 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +35,7 @@ import (
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
 	"github.com/encedo/encedo-wg-hsm/internal/descr"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
 // Peer keys made for this test: nothing holds their private halves, and no
@@ -71,7 +74,7 @@ func TestHEM(t *testing.T) {
 	// A previous run that died half way leaves records behind.
 	step("wipe before", cmdWipe, "--yes")
 
-	pub := strings.TrimSpace(step("provision", cmdProvision,
+	pub := strings.TrimSpace(step("provision", cmdProvision, "--editable",
 		"--address", "192.168.77.2/32",
 		"--peer", "pubkey="+ciPeerA+",endpoint=192.0.2.1:51820,allowed-ips=192.168.77.0/24,label=ci-a"))
 	if raw, err := base64.StdEncoding.DecodeString(pub); err != nil || len(raw) != 32 {
@@ -162,7 +165,7 @@ func TestHEM(t *testing.T) {
 	}
 
 	step("wipe", cmdWipe, "--yes")
-	for _, magic := range []string{descr.MagicInterface, descr.MagicPeer} {
+	for _, magic := range []string{descr.MagicInterface, descr.MagicPeer, profile.Magic} {
 		if left, err := c.SearchKeysAll(ctx, "", []byte(magic), hem.SearchOpts{}); err != nil || len(left) != 0 {
 			t.Errorf("after wipe: %d %s records left, %v", len(left), magic, err)
 		}
@@ -186,4 +189,97 @@ func capture(fn func([]string) error, args []string) (string, error) {
 	out := <-done
 	r.Close()
 	return string(out), err
+}
+
+// firmwareAtLeast reads the device's firmware version, which answers without a
+// token, and compares its major.minor.
+func firmwareAtLeast(t *testing.T, ctx context.Context, c *hem.Client, major, minor int) (bool, string) {
+	t.Helper()
+	v, err := c.GetVersion(ctx)
+	if err != nil {
+		t.Fatalf("reading the firmware version: %v", err)
+	}
+	m := regexp.MustCompile(`v(\d+)\.(\d+)`).FindStringSubmatch(v.FWV)
+	if m == nil {
+		t.Fatalf("firmware version %q has no vX.Y", v.FWV)
+	}
+	a, _ := strconv.Atoi(m[1])
+	b, _ := strconv.Atoi(m[2])
+	return a > major || a == major && b >= minor, v.FWV
+}
+
+// A locked profile against the device: written by one create, read back as
+// locked, refused by `peer`, its description refused by the device itself
+// (409), removed by `wipe --kid`. Skipped before firmware 1.4, which has no
+// DESCR_RO.
+func TestHEMLocked(t *testing.T) {
+	url, pass := os.Getenv("WG_HEM_URL"), os.Getenv("HEM_CI_PASSPHRASE")
+	if url == "" || pass == "" {
+		t.Skip("WG_HEM_URL and HEM_CI_PASSPHRASE are not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	c := hem.NewClient(url, hem.Config{})
+	defer c.ClearKeys()
+	if ok, fwv := firmwareAtLeast(t, ctx, c, 1, 4); !ok {
+		t.Skipf("firmware %s: locked profiles need 1.4", fwv)
+	}
+	old := readPassphrase
+	readPassphrase = func() ([]byte, error) { return []byte(pass), nil }
+	t.Cleanup(func() { readPassphrase = old })
+	step := func(name string, fn func([]string) error, args ...string) string {
+		t.Helper()
+		out, err := capture(fn, args)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		return out
+	}
+
+	step("wipe before", cmdWipe, "--yes")
+	pub := strings.TrimSpace(step("provision", cmdProvision, "--label", "ci locked",
+		"--address", "192.168.78.2/32", "--dns", "192.168.78.1",
+		"--peer", "pubkey="+ciPeerA+",endpoint=192.0.2.1:51820,allowed-ips=192.168.78.0/24,keepalive=25",
+		"--peer", "pubkey="+ciPeerB+",endpoint=vpn.example.com:51820,allowed-ips=0.0.0.0/0"))
+	if raw, err := base64.StdEncoding.DecodeString(pub); err != nil || len(raw) != 32 {
+		t.Fatalf("provision printed %q, not a public key", pub)
+	}
+	out := step("verify", cmdVerify)
+	for _, l := range []string{"interface.locked true", "interface.dns 192.168.78.1",
+		"peer.0.keepalive 25", "peer.1.endpoint vpn.example.com:51820"} {
+		if !strings.Contains(out, l+"\n") {
+			t.Errorf("verify does not show %q:\n%s", l, out)
+		}
+	}
+
+	if _, err := capture(cmdPeer, []string{"remove", "--pubkey", ciPeerB}); err == nil {
+		t.Error("peer remove changed a locked profile")
+	}
+
+	tok := func(ctx context.Context, scope string) (string, error) {
+		return c.AuthPassword(ctx, []byte(pass), scope, 300)
+	}
+	tree, err := config.Load(ctx, c, tok, nil)
+	if err != nil {
+		t.Fatalf("loading the profile: %v", err)
+	}
+	if !tree.Locked || len(tree.Peers) != 2 {
+		t.Fatalf("loaded locked=%v with %d peers", tree.Locked, len(tree.Peers))
+	}
+	// The device itself, not this client, keeps the description: an update
+	// with a token that may update keys is refused with 409.
+	updTok, err := tok(ctx, "keymgmt:upd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.UpdateKey(ctx, updTok, tree.IfKID, "ci locked", []byte(profile.Magic+"\x01"))
+	var he *hem.HemError
+	if !errors.As(err, &he) || he.Status != 409 {
+		t.Errorf("updating a locked profile's description: %v, want 409", err)
+	}
+
+	step("wipe one", cmdWipe, "--yes", "--kid", tree.IfKID)
+	if left, err := c.SearchKeysAll(ctx, "", []byte(profile.Magic), hem.SearchOpts{}); err != nil || len(left) != 0 {
+		t.Errorf("after wipe --kid: %d profiles left, %v", len(left), err)
+	}
 }

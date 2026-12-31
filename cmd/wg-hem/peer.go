@@ -85,6 +85,9 @@ func peerAdd(args []string) error {
 		return err
 	}
 	defer auth.Wipe()
+	if err := refuseLocked(tree); err != nil {
+		return err
+	}
 
 	for _, existing := range tree.Peers {
 		if string(existing.PubKey[:]) == string(p.PubKey) {
@@ -185,6 +188,9 @@ func peerRemove(args []string) error {
 		return err
 	}
 	defer auth.Wipe()
+	if err := refuseLocked(tree); err != nil {
+		return err
+	}
 
 	idx := -1
 	for i, p := range tree.Peers {
@@ -257,6 +263,9 @@ func peerUpdate(args []string) error {
 		return err
 	}
 	defer auth.Wipe()
+	if err := refuseLocked(tree); err != nil {
+		return err
+	}
 
 	idx := -1
 	for i, existing := range tree.Peers {
@@ -387,4 +396,16 @@ func confirm(prompt, want string) bool {
 		return false
 	}
 	return strings.TrimSpace(line) == want
+}
+
+// refuseLocked stops every peer change on a locked profile. Its description is
+// read-only for the life of the key, which is the point of it: a different
+// set of peers is a different profile, made by provisioning a new identity.
+func refuseLocked(tree *config.Tree) error {
+	if !tree.Locked {
+		return nil
+	}
+	return failf(exitUsage, "profile %q is locked: the HEM keeps it read-only, so its peers cannot be changed.\n"+
+		"Provision a new profile with the peers it should have (a new identity key, so the servers\n"+
+		"need its new public key), then remove this one with `wg-hem wipe`.", tree.IfLabel)
 }
