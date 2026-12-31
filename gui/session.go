@@ -84,6 +84,38 @@ type Event struct {
 	// failover moving to another peer, most of all.
 	Notice string
 	Err    error
+
+	// Profiles are the VPN profiles the module holds, as its anonymous key
+	// search lists them - what the window's list shows. Read when the module
+	// appears and after an import or a delete; nothing vouches for it until a
+	// profile is loaded to connect. ProfilesHidden says the device lists its
+	// keys only to a token (allow_keysearch off): the list is then unknown
+	// until somebody signs in, and Connect asks which one.
+	Profiles       []Profile
+	ProfilesHidden bool
+
+	// Active is the KID of the profile being connected or connected.
+	Active string
+}
+
+// Profile is one entry of the list: a configuration the module holds.
+type Profile struct {
+	KID   string
+	Label string
+	Addrs []string
+	// Locked is a profile in its key's own read-only description; the
+	// editable tree of records (provision --editable) is not.
+	Locked bool
+}
+
+// ProfileByKID finds a profile of the event's list.
+func (e Event) ProfileByKID(kid string) (Profile, bool) {
+	for _, p := range e.Profiles {
+		if p.KID == kid {
+			return p, true
+		}
+	}
+	return Profile{}, false
 }
 
 // Session is the whole of what the interface drives. The skeleton runs against
@@ -92,9 +124,15 @@ type Event struct {
 // interface is its specification: if the window only ever reads Events, then
 // swapping the implementation should not touch a line of interface code.
 type Session interface {
-	// Connect starts the tunnel. The passphrase is passed rather than read,
-	// because the thing doing the reading is a window now.
-	Connect(ctx context.Context, passphrase []byte) error
+	// Connect starts the tunnel with the profile kid, or - kid empty, when the
+	// list is hidden - the one the module holds or the person picks. The
+	// passphrase is passed rather than read, because the thing doing the
+	// reading is a window now; empty means the phone.
+	Connect(ctx context.Context, kid string, passphrase []byte) error
+
+	// Delete removes one locked profile: its identity key, which cannot be
+	// recovered. Not for a tree, whose peer records would be left behind.
+	Delete(ctx context.Context, kid string, passphrase []byte) error
 
 	// Disconnect brings the tunnel down and leaves the session usable.
 	Disconnect() error

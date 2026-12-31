@@ -10,7 +10,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"image/color"
 	"net"
 	"os"
 	"strings"
@@ -18,11 +17,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/canvas"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -111,68 +106,36 @@ type ui struct {
 	// who believes that has no VPN and thinks they do.
 	faked bool
 	// phone is whether the module last seen Ready has an Authenticator app
-	// paired with it, which is when an empty passphrase means the phone.
+	// paired with it: then an approval asks the phone first.
 	phone  bool
 	hasTr  bool
 	latest Event
 	// heard records whether the session has ever reported. Without it the first
-	// frame and a broken reporter look identical, which cost an evening: the
-	// advanced panel said "not asked yet" and that was true of one of them.
+	// frame and a broken reporter look identical, which cost an evening.
 	heard bool
 
-	// The two columns are rebuilt from the state rather than having their rows
-	// shown and hidden. See compose.
-	head, foot *fyne.Container
-	body       *fyne.Container
+	page page
+	// selected is the profile the green button connects: picked in the list,
+	// or the only one there is.
+	selected string
 
-	statusRow *fyne.Container
-	rule      *widget.Separator
-	topRule   *widget.Separator
-	advRule   *widget.Separator
-	dot       *canvas.Circle
-	status    *widget.Label
-	detail    *widget.Label
+	// message is the footer's one line: a notice from the session, or what an
+	// action of the window ended with. msgBad paints it as a failure.
+	message string
+	msgBad  bool
 
-	// hemRow says which address the module is being looked for at. Offered on
-	// the one screen where the question arises, because "no module" and "wrong
-	// address" are indistinguishable from the outside.
-	hem    *widget.Entry
-	hemRow *fyne.Container
+	warned    bool
+	renewOpen bool
 
-	// fields is the middle of the window: what the tunnel is doing, as label and
-	// value. Values are monospaced because that is the vernacular of the subject
-	// - endpoints, byte counts, key identifiers - and the typeface the product
-	// page uses for the same reason.
-	fields   *fyne.Container
-	fAddr    *widget.Label
-	fPeer    *widget.Label
-	fMoved   *widget.Label
-	fShake   *widget.Label
-	fExpires *widget.Label
+	// wait is the modal of an approval in flight (the phone's countdown), so
+	// the session's notices can be written into it.
+	wait *waitModal
 
-	// A notice is the one sentence worth reading, and it is drawn in the detail
-	// line rather than in a panel of its own. baseDetail is what that line says
-	// when nothing has happened, kept so the notice can stand in its place and
-	// the sentence can come back when the notice goes.
-	baseDetail string
-	notice     string
-	noticeBad  bool
-	warned     bool
-	renewOpen  bool
-
-	pass      *widget.Entry
-	action    *widget.Button
-	actionBox fyne.CanvasObject
-	importBtn *widget.Button
-	advBox    *widget.Check
-	adv       *fyne.Container
-	advText   *widget.Label
-	// advRow is the toggle and the build on one line. They share a row because
-	// the build is not a control and does not deserve one of its own: the
-	// window is a fixed height, and a line spent on something nobody clicks is
-	// a line taken off something they read.
-	advRow    *fyne.Container
-	buildText *widget.Label
+	// Settings: the address the module is looked for at, the appearance, and
+	// the diagnostics the old Advanced panel held.
+	hemEntry *widget.Entry
+	look     *widget.Select
+	advText  *widget.Label
 }
 
 func main() {
@@ -188,37 +151,29 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	// -theme exists because the desktop's answer is not always the right one:
 	// under sudo the appearance setting consulted is root's, not the one whose
-	// desktop this is. See variantChoice.
-	themeName := flag.String("theme", "auto", "colour scheme: auto, dark or light (auto follows the desktop, which under sudo is root's)")
+	// desktop this is. See variantChoice. Without it, Settings decides.
+	themeFlag := flag.String("theme", "", "colour scheme for this run: auto, dark or light (default: Settings, Appearance)")
 	// A real appliance is what this program is for, so it is what it does when
-	// asked for nothing. It was the other way round while the live path was
-	// being written - opt in, so that a machine with neither a device nor a
-	// service could still run the thing - and that reason expired the day the
-	// live path worked. It outlived its reason by two evenings, during which a
-	// stand-in drawing "Connected" was twice taken for a tunnel.
-	//
-	// -live still names the channel, for a component somebody started by hand
-	// somewhere else.
+	// asked for nothing. -live still names the channel, for a component
+	// somebody started by hand somewhere else.
 	live := flag.String("live", defaultControl, controlFlagUsage)
 	standIn := flag.Bool("stand-in", false,
 		"run the scripted stand-in instead of an appliance: no device, no tunnel, nothing reaches anything")
 	flag.Parse()
 	if *showVersion {
 		// One line, the same shape `wg-hem version` prints, because the two are
-		// meant to be compared and the comparison used to need somebody to know
-		// which of two lines was the one that mattered.
+		// meant to be compared.
 		fmt.Println("encedo-wg-gui", ipc.Current())
 		return
 	}
-	// Before the toolkit starts, because that is when it reads the variable. It
-	// says nothing about it: this is a correction for a display that will not
-	// describe itself, and a person opening a VPN client has no use for that.
+	// Before the toolkit starts, because that is when it reads the variable.
 	alignScaleWithDesktop()
 
-	th, err := themeFor(*themeName)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+	if *themeFlag != "" {
+		if _, err := themeFor(*themeFlag); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	}
 
 	// Before anything is drawn: a window that appears and vanishes is worse than
@@ -229,6 +184,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "WARNING: cannot tell whether another window is open: %v\n", derr)
 	} else {
 		var handedOver bool
+		var err error
 		ln, handedOver, err = claimInstance(dir)
 		if handedOver {
 			return
@@ -251,12 +207,18 @@ func main() {
 
 	a := app.NewWithID(appID)
 	a.SetIcon(appIcon)
+	name := *themeFlag
+	if name == "" {
+		name = a.Preferences().StringWithFallback(prefTheme, "system")
+	}
+	th, err := themeFor(name)
+	if err != nil {
+		th = encedoTheme{}
+	}
 	a.Settings().SetTheme(th)
 
 	u := &ui{app: a, win: a.NewWindow(windowTitle)}
-	// -scenario plays a scripted session, which is the stand-in by definition:
-	// asking for one without the other is asking for a script with nothing to
-	// act it.
+	// -scenario plays a scripted session, which is the stand-in by definition.
 	if *standIn || *auto {
 		u.sess = newFakeSession()
 	} else {
@@ -281,319 +243,43 @@ func main() {
 		u.onFake(func(f *fakeSession) { go f.play(func(what string) { println("scenario:", what) }) })
 	}
 
-	// Fixed: nothing here benefits from more room, and three states stretched
-	// across a large display read as a mistake. It also removes the maximise
-	// button, which is the honest signal - a control that does nothing useful is
-	// worse than no control. The size accommodates the advanced panel with its
-	// debug rows open, so nothing is clipped when somebody opens it.
-	u.win.SetFixedSize(true)
-	u.resizeForContent()
 	u.win.ShowAndRun()
 }
 
+// build makes the window: one size in every state (the owner's rule for
+// hem-ssh-agent and this window alike), and the few widgets that keep state
+// between redraws. Everything else is drawn afresh by redraw.
 func (u *ui) build() {
-	// The dot carries the state before any word is read: somebody restoring the
-	// window from the tray should know where they stand without parsing a
-	// sentence.
-	u.dot = canvas.NewCircle(color.Transparent)
-	u.status = widget.NewLabel("")
-	u.status.TextStyle = fyne.TextStyle{Bold: true}
-	u.statusRow = container.NewBorder(nil, nil,
-		container.NewCenter(container.NewGridWrap(fyne.NewSize(16, 16), u.dot)),
-		nil, u.status)
+	// From the session, not from whoever constructed the window, so the render
+	// tests get the stand-in marker too.
+	_, u.faked = u.sess.(*fakeSession)
 
-	u.detail = widget.NewLabel("")
-	u.detail.Wrapping = fyne.TextWrapWord
+	u.hemEntry = widget.NewEntry()
+	u.hemEntry.SetPlaceHolder(defaultHEM)
+	u.hemEntry.SetText(rememberedHEM(u.app.Preferences().StringWithFallback(prefHEM, defaultHEM)))
 
-	u.hem = widget.NewEntry()
-	u.hem.SetText(rememberedHEM(u.app.Preferences().StringWithFallback(prefHEM, defaultHEM)))
-	u.hem.OnSubmitted = u.applyHEM
-	u.hemRow = container.New(layout.NewFormLayout(), widget.NewLabel("looking at"), u.hem)
-
-	mono := func() *widget.Label {
-		l := widget.NewLabel("")
-		l.TextStyle = fyne.TextStyle{Monospace: true}
-		return l
-	}
-	u.fAddr, u.fPeer, u.fMoved, u.fShake, u.fExpires = mono(), mono(), mono(), mono(), mono()
-	// Address before peer: this row is who you are on the tunnel, the next is
-	// who is at the other end, and the ones after are what has passed between
-	// them. It is also the row somebody reads out to a colleague, which is the
-	// reason it is here at all rather than behind Advanced.
-	u.fields = container.New(layout.NewFormLayout(),
-		widget.NewLabel("address"), u.fAddr,
-		widget.NewLabel("peer"), u.fPeer,
-		widget.NewLabel("transferred"), u.fMoved,
-		widget.NewLabel("last handshake"), u.fShake,
-		widget.NewLabel("session ends"), u.fExpires,
-	)
-
-	u.pass = widget.NewPasswordEntry()
-	u.pass.SetPlaceHolder("HEM passphrase")
-	u.pass.OnSubmitted = func(string) { u.onAction() }
-	// The button says which of the two it will do, so that leaving the field
-	// empty is a choice somebody can see rather than a rule they have to know.
-	u.pass.OnChanged = func(string) {
-		if u.latest.State == Ready {
-			u.readyAction()
+	// OnChanged only after SetSelected, which calls it: a theme set while the
+	// window is being built would be applied before it exists.
+	u.look = widget.NewSelect(themeLabels, nil)
+	u.look.SetSelected(themeLabel(u.app.Preferences().StringWithFallback(prefTheme, "system")))
+	u.look.OnChanged = func(label string) {
+		name := themeName(label)
+		u.app.Preferences().SetString(prefTheme, name)
+		if th, err := themeFor(name); err == nil {
+			u.app.Settings().SetTheme(th)
 		}
 	}
-	u.action = widget.NewButton("Connect", u.onAction)
-	u.actionBox = outlined(u.action)
-
-	// Offered on Ready and nowhere else. It is the first thing the person this
-	// client is for needs - they have a tunnel already, and a file describing
-	// it - and it is useless in every other state: there is nothing to import
-	// into without a module, and nothing to be gained from importing over a
-	// tunnel that is running. Low emphasis, because it is done once and
-	// connecting is done daily.
-	u.importBtn = widget.NewButton("Import a .conf file...", u.onImport)
-	u.importBtn.Importance = widget.LowImportance
-
-	// The debug panel drives the fake into states that are awkward to reach on
-	// real hardware - a peer going quiet, a token running out - which is the
-	// point of having a fake at all.
-	// From the session, not from whoever constructed the window. Set in main()
-	// it was missed by every other caller - the render tests among them, which
-	// is how a marker meant to stop a stand-in passing for a tunnel came to be
-	// absent from the pictures of the stand-in. It is the same condition that
-	// decides whether the debug buttons exist, and now it is asked once.
-	_, u.faked = u.sess.(*fakeSession)
 
 	u.advText = widget.NewLabel("")
 	u.advText.TextStyle = fyne.TextStyle{Monospace: true}
-	// The buttons drive states that are awkward to reach on real hardware - a
-	// module pulled out, a peer going quiet, a token running out - which is the
-	// point of having a stand-in. Against a real appliance there is nothing for
-	// them to do, and a control that does nothing is worse than no control.
-	u.adv = container.NewVBox(widget.NewSeparator(), u.advText)
-	if _, scripted := u.sess.(*fakeSession); scripted {
-		u.adv.Add(container.NewGridWithColumns(3,
-			outlined(widget.NewButton("Module in", func() { u.onFake(func(f *fakeSession) { f.setModulePresent(true) }) })),
-			outlined(widget.NewButton("Module out", func() { u.onFake(func(f *fakeSession) { f.setModulePresent(false) }) })),
-			outlined(widget.NewButton("Peer fails", func() { u.onFake(func(f *fakeSession) { f.triggerFailover() }) })),
-		))
-		u.adv.Add(outlined(widget.NewButton("Expire the session now", func() { u.onFake(func(f *fakeSession) { f.expireNow() }) })))
-	}
-	u.advBox = widget.NewCheck("Advanced", func(bool) { u.compose(u.latest) })
+	u.advText.SizeName = theme.SizeNameCaptionText
 
-	// Monospaced because it is an identifier and not prose, caption-sized and
-	// low importance because it is the quietest thing on the screen until the
-	// moment somebody needs it, and selectable because the moment they need it
-	// they are pasting it into a bug report.
-	u.buildText = widget.NewLabel(buildID(ipc.Current().Release))
-	u.buildText.TextStyle = fyne.TextStyle{Monospace: true}
-	u.buildText.SizeName = theme.SizeNameCaptionText
-	u.buildText.Importance = widget.LowImportance
-	u.buildText.Alignment = fyne.TextAlignTrailing
-	u.buildText.Selectable = true
-	// The toggle keeps the left, the build takes what is left over and sits
-	// against the right edge. Border rather than an HBox with a spacer: the
-	// build has to be trailing-aligned whatever the width, and a spacer would
-	// hand it a width of its own to be aligned inside.
-	u.advRow = container.NewBorder(nil, nil, u.advBox, nil, u.buildText)
-
-	// A rule between what the tunnel is and what you can do about it. Without
-	// one the two run together, and the eye has to work out from wording alone
-	// where reading stops and acting starts.
-	u.rule = widget.NewSeparator()
-	u.topRule = widget.NewSeparator()
-	u.advRule = widget.NewSeparator()
-	u.head, u.foot = container.NewVBox(), container.NewVBox()
-
-	// Border rather than a plain column: the controls keep the bottom and the
-	// state keeps the top, so the window does not read as half-drawn.
-	u.body = container.NewBorder(u.head, u.foot, nil, nil, nil)
-	u.win.SetContent(container.NewPadded(u.body))
+	u.win.SetFixedSize(true) // a small dialog: no maximise, no resize
+	u.win.Resize(fyne.NewSize(windowWidth, windowHeight))
 	if f, ok := u.sess.(*fakeSession); ok {
 		u.render(f.snapshot())
-	}
-}
-
-// compose rebuilds both columns from what the state says belongs in them.
-//
-// The alternative - keeping every row in place and calling Show and Hide - is
-// what this replaces, and it did not work. A hidden container still claimed its
-// row, so the footer drew through the middle of the header; and one Hide that
-// was never wired left a field on screen in every state. Rebuilding the object
-// list is declarative, has one path per state, and cannot leave a stale row
-// behind because nothing is left over to go stale.
-func (u *ui) compose(e Event) {
-	// The status row is closed on both sides rather than only underneath, so it
-	// reads as a header rather than as the first of a list of lines. The rule
-	// appears only when something follows it - a line under the last thing on
-	// screen is a line to nowhere.
-	head := []fyne.CanvasObject{u.statusRow, u.topRule}
-	if u.detail.Text != "" {
-		head = append(head, u.detail)
-	}
-	if e.State == Connected {
-		head = append(head, u.fields)
-	}
-	if e.State == NoModule {
-		head = append(head, u.hemRow)
-	}
-
-	foot := []fyne.CanvasObject{u.rule}
-	if e.State == Ready {
-		foot = append(foot, u.pass)
-	}
-	// The action and the advanced toggle are not the same kind of thing: one is
-	// what this window is for, the other is a way in to what it is hiding.
-	// A rule between them says so, and gives the button its own ground rather
-	// than leaving it stacked against a checkbox.
-	foot = append(foot, u.actionBox)
-	if e.State == Ready {
-		foot = append(foot, u.importBtn)
-	}
-	foot = append(foot, u.advRule, u.advRow)
-	if u.advBox.Checked {
-		foot = append(foot, u.adv)
-	}
-
-	if len(head) == 2 {
-		head = head[:1]
-	}
-	u.head.Objects, u.foot.Objects = head, foot
-	u.head.Refresh()
-	u.foot.Refresh()
-	u.body.Refresh()
-	u.resizeForContent()
-}
-
-// Window heights. Fixed size stops somebody dragging the window about, but the
-// program may still choose one - and it has to, because the advanced panel adds
-// more than the compact height can hold. Squeezing it instead is what a border
-// layout does when asked for the impossible: the header keeps its minimum, the
-// footer is placed against it, and the rows that do not fit are drawn over the
-// top of each other. That is what this replaces.
-// Each is a multiple of uiScale rather than a number, because that is what they
-// are: every metric inside the window is scaled by it, so the window that holds
-// them has to be. Written as constants they drift apart at exactly the moment
-// nobody is looking - changing the density and not the window is how the rows
-// came to be drawn over each other once already.
-const (
-	// Measured, not chosen: the tallest the window gets with the panel closed is
-	// connected with a notice - five rows, a status line and a footer - which
-	// comes to 376. TestCompactHeightFits is what keeps this honest, because
-	// this number has been wrong twice, both times by somebody adding a row.
-	compactHeight = 384 * uiScale
-	windowWidth   = 420 * uiScale
-)
-
-// resizeForContent gives the window the height the current content needs.
-//
-// Closed, that is one height whatever is on screen - the window must not move
-// while somebody is reading it, and a notice arrives unannounced, which is the
-// worst possible moment. The compact height has room for one either way.
-//
-// Open, it is that height plus whatever the panel actually measures. It used to
-// be a second constant, 590, taken from the panel at its tallest: the four
-// buttons that only exist in front of the scripted stand-in. Against a real
-// appliance the panel is a few lines of text and the rest was an empty gap
-// above the button - which is what the constant bought, and it was not worth it.
-// Measuring is safe here for the reason a constant was chosen elsewhere: this
-// changes only when somebody ticks the box, never underneath them.
-func (u *ui) resizeForContent() {
-	h := float32(compactHeight)
-	if u.advBox != nil && u.advBox.Checked {
-		h += u.adv.MinSize().Height + theme.Padding()
-	}
-	u.win.Resize(fyne.NewSize(windowWidth, h))
-}
-
-// outlined gives a button an edge. Fyne draws a filled rectangle and no border,
-// which on a ground this dark leaves a control that has to be inferred from its
-// label rather than seen as a control.
-//
-// The rule goes behind, with the button inset over it, rather than on top: an
-// overlay would sit between the pointer and the thing it is outlining, and a
-// button that looks right and does not respond is worse than one that looks
-// flat.
-func outlined(b *widget.Button) fyne.CanvasObject {
-	r := canvas.NewRectangle(color.Transparent)
-	r.StrokeColor = theme.Color(theme.ColorNameInputBorder)
-	r.StrokeWidth = 1
-	r.CornerRadius = 4
-	return container.NewStack(r, b)
-}
-
-// readyAction names what Connect will do: with a phone paired and nothing typed,
-// it asks the phone. The placeholder says the same thing to somebody who has
-// not looked at the button.
-func (u *ui) readyAction() {
-	if u.phone {
-		u.pass.SetPlaceHolder("HEM passphrase, or leave empty for the phone")
 	} else {
-		u.pass.SetPlaceHolder("HEM passphrase")
-	}
-	if u.phone && u.pass.Text == "" {
-		u.action.SetText("Connect with phone")
-	} else {
-		u.action.SetText("Connect")
-	}
-	u.action.Refresh()
-}
-
-// onAction is the single button: what it does depends on the state, so nobody
-// has to decide which of several controls applies.
-func (u *ui) onAction() {
-	switch u.latest.State {
-	case Ready:
-		if u.pass.Text == "" && !u.phone {
-			u.setNotice("Type the module passphrase to connect.", false)
-			u.win.Canvas().Focus(u.pass)
-			return
-		}
-		pass := []byte(u.pass.Text)
-		u.pass.SetText("")
-
-		// Off this goroutine, because connecting takes seconds and this one is
-		// drawing. Deriving the key from the passphrase alone is 600,000 rounds
-		// of PBKDF2, and running it here froze the window hard enough that the
-		// desktop offered to kill the application.
-		//
-		// The state does not change here either: the session emits Connecting
-		// when it starts, and everything after that arrives the same way - so
-		// there is no path where the window believes something the session has
-		// not said.
-		go func() {
-			if err := u.sess.Connect(context.Background(), pass); err != nil {
-				// Cancelling the profile question ends the attempt without
-				// anything having gone wrong, so it is said plainly rather
-				// than in the colour reserved for things that failed.
-				bad := !errors.Is(err, errNoProfileChosen)
-				fyne.Do(func() { u.setNotice(humanError(err), bad) })
-			}
-		}()
-	case Connected:
-		_ = u.sess.Disconnect()
-	}
-}
-
-// rememberedHEM is what was stored, unless what was stored is the address the
-// default used to be. See legacyHEM.
-func rememberedHEM(stored string) string {
-	if strings.TrimSpace(stored) == legacyHEM {
-		return defaultHEM
-	}
-	return stored
-}
-
-// applyHEM remembers the address and points the session at it. Remembered
-// because it is set once per machine: asking again every launch would be asking
-// somebody to retype a constant.
-func (u *ui) applyHEM(url string) {
-	url = strings.TrimSpace(url)
-	if url == "" {
-		url = defaultHEM
-		u.hem.SetText(url)
-	}
-	u.app.Preferences().SetString(prefHEM, url)
-	// Only something that has not connected yet can be pointed elsewhere, and
-	// both implementations happen to offer it.
-	if h, ok := u.sess.(interface{ setHEM(string) }); ok {
-		h.setHEM(url)
+		u.redraw()
 	}
 }
 
@@ -612,96 +298,52 @@ func (u *ui) consume() {
 func (u *ui) tickCountdown() {
 	for range time.Tick(time.Second) {
 		fyne.Do(func() {
-			u.renderCountdown(u.latest)
-			u.compose(u.latest)
+			u.checkExpiry(u.latest)
+			if u.latest.State == Connected {
+				u.redraw()
+			}
 		})
 	}
 }
 
+// render takes in what the session says and redraws.
 func (u *ui) render(e Event) {
 	prev := u.latest
 	u.latest = e
-
-	switch e.State {
-	case NoModule:
-		u.setDot(theme.ColorNameDisabled)
-		u.status.SetText("Plug in your key")
-		u.baseDetail = "The tunnel needs the module that holds its identity."
-	case Ready:
-		u.setDot(theme.ColorNameForeground)
-		u.status.SetText("Ready")
-		u.baseDetail = "Module present."
-	case Connecting:
-		u.setDot(theme.ColorNameWarning)
-		u.status.SetText("Connecting...")
-		u.baseDetail = "Reaching the device."
-	case Connected:
-		u.setDot(theme.ColorNameSuccess)
-		u.status.SetText("Connected")
-		u.baseDetail = ""
-		u.fAddr.SetText(addrs(e.Addrs))
-		u.fPeer.SetText(dash(e.Peer))
-		u.fMoved.SetText(human(e.Rx) + " in / " + human(e.Tx) + " out")
-		u.fShake.SetText(ago(e.LastHandshake))
-	case Disconnecting:
-		u.setDot(theme.ColorNameWarning)
-		u.status.SetText("Disconnecting...")
-		u.baseDetail = ""
-	case Ended:
-		u.setDot(theme.ColorNameDisabled)
-		u.status.SetText("Closed")
-		u.baseDetail = ""
-	}
-
-	// Emphasis follows what somebody is likely to want next. Connecting is the
-	// act worth highlighting; disconnecting is not something to invite, so the
-	// button goes quiet once there is a tunnel to lose.
-	switch e.State {
-	case Ready:
+	if e.State == Ready {
 		u.phone = e.Phone
-		u.readyAction()
-		u.action.Importance = widget.HighImportance
-		u.action.Enable()
-	case Connected:
-		u.action.SetText("Disconnect")
-		u.action.Importance = widget.MediumImportance
-		u.action.Enable()
-	default:
-		// Naming the action that will be available, not the one that was. Left
-		// alone, the button still said "Disconnect" after the module was pulled
-		// out - offering, in disabled grey, something it could no longer do.
-		u.action.SetText("Connect")
-		u.action.Importance = widget.MediumImportance
-		u.action.Disable()
 	}
-	// Said on the line that is read rather than only in the panel that is
-	// opened. The status word is where somebody looks to learn whether they are
-	// protected, so it is where a stand-in has to admit it.
-	if u.faked {
-		u.status.SetText(u.status.Text + " (stand-in)")
-	}
-
-	u.action.Refresh()
 
 	// A notice outlives the events around it but not the state it belongs to.
 	// Clearing it on the next event carrying none made every notice flash and
 	// vanish, since the component reports once a second; never clearing it left
 	// "Connecting to ..." sitting in front of a tunnel that had been up for an
-	// hour. The state it arrived in is the thing it is about, so that is what it
-	// lasts for: failover and expiry both hold while the tunnel does, and the
-	// narration of connecting goes when connecting does.
+	// hour.
 	if e.State != prev.State {
-		u.notice, u.noticeBad = "", false
+		u.message, u.msgBad = "", false
 	}
 	if e.Notice != "" && e.Notice != prev.Notice {
-		u.notice, u.noticeBad = e.Notice, e.Err != nil
+		u.message, u.msgBad = e.Notice, e.Err != nil
+		if u.wait != nil {
+			u.wait.say(e.Notice)
+		}
 	}
-	u.applyDetail()
+
+	// The selection follows what is there: the profile in use, else the only
+	// one, else what was picked if it still exists.
+	switch {
+	case e.Active != "":
+		u.selected = e.Active
+	case len(e.Profiles) == 1:
+		u.selected = e.Profiles[0].KID
+	default:
+		if _, ok := e.ProfileByKID(u.selected); !ok {
+			u.selected = ""
+		}
+	}
 
 	// Notifications only where the state changed, and only for the two changes
-	// worth interrupting somebody over. The tunnel says five sentences over a
-	// session - up, handshake, moved, expired, down - and a popup for each is
-	// four too many for something whose whole job is to be unremarkable.
+	// worth interrupting somebody over.
 	if e.State != prev.State {
 		switch e.State {
 		case Connected:
@@ -711,81 +353,42 @@ func (u *ui) render(e Event) {
 		}
 	}
 
-	u.renderCountdown(e)
+	u.checkExpiry(e)
 	// The build, not a number of the window's own: this is the line somebody
 	// reads out when the component has refused the window, and it has to be the
-	// one the component compared against - the same text `wg-hem version` prints
-	// after the program name.
+	// one the component compared against.
 	u.advText.SetText(panel(panelColumns(), [][2]string{
 		{"version", fmt.Sprint(ipc.Current())},
 		{"session", u.sessionKind()},
 		{"state", e.State.String()},
 		{"hem", dash(e.HEM)},
 		{"reach", u.reach(e)},
+		{"profiles", u.profilesLine(e)},
 		{"peer", dash(e.Peer)},
 		{"last handshake", stamp(e.LastHandshake)},
 		{"expires", stamp(e.ExpiresAt)},
 		{"tray", fmt.Sprint(u.hasTr)},
 	}))
-
-	u.compose(e)
+	u.redraw()
 }
 
-// setNotice puts a sentence in front of somebody from outside render, which the
-// expiry warning is: it comes off a timer rather than off an event.
-func (u *ui) setNotice(text string, bad bool) {
-	u.notice, u.noticeBad = text, bad
-	u.applyDetail()
-	u.compose(u.latest)
+// say puts a line in the footer from the window's own actions.
+func (u *ui) say(text string, bad bool) {
+	u.message, u.msgBad = text, bad
+	u.redraw()
 }
 
-// applyDetail draws the detail line, which is the notice when there is one and
-// the state's own sentence otherwise.
-//
-// A panel with a coloured ground used to carry this. It was designed against the
-// scripted stand-in, where a box was the only way to show that anything had
-// happened; with a real component the word, the dot and the fields already carry
-// the state, and what was left was one sentence being shouted. Colour says the
-// same thing more quietly, and the line wraps - the panel could not, because a
-// wrapping label inside a background box has its height computed before its
-// width is known, so the failover message was cut off mid-word.
-func (u *ui) applyDetail() {
-	text, importance := u.baseDetail, widget.MediumImportance
-	if u.notice != "" {
-		text = u.notice
-		importance = widget.WarningImportance
-		if u.noticeBad {
-			importance = widget.DangerImportance
-		}
-	}
-	u.detail.Importance = importance
-	u.detail.SetText(text)
-	u.detail.Refresh()
-}
-
-func (u *ui) setDot(name fyne.ThemeColorName) {
-	u.dot.FillColor = theme.Color(name)
-	u.dot.Refresh()
-}
-
-func (u *ui) renderCountdown(e Event) {
+// checkExpiry warns once, five minutes before the session ends, and offers to
+// renew it: the tunnel does not renew itself, so the end of a session arrives as
+// a disconnection in the middle of an afternoon unless somebody is told while
+// there is still time to act.
+func (u *ui) checkExpiry(e Event) {
 	if e.State != Connected || e.ExpiresAt.IsZero() {
-		u.fExpires.SetText("-")
 		return
 	}
 	left := time.Until(e.ExpiresAt)
-	u.fExpires.SetText(fmtLeft(left))
-
-	// The tunnel does not renew itself, so the end of a session arrives as a
-	// disconnection in the middle of an afternoon unless somebody is told while
-	// there is still time to act. Once, not every second.
 	if left > 0 && left <= warnBefore && !u.warned {
 		u.warned = true
-		// The countdown above already says how long; this says the part it
-		// cannot, which is what to do about it. The passphrase field and the
-		// button appear with it - see compose - because the answer is the same
-		// act as connecting and asking for it twice would be asking twice.
-		u.setNotice("The session is ending. Renew it, or the tunnel closes.", false)
 		u.app.SendNotification(fyne.NewNotification(windowTitle,
 			"The tunnel will disconnect in "+fmtLeft(left)+"."))
 		u.askToRenew()
@@ -795,80 +398,72 @@ func (u *ui) renderCountdown(e Event) {
 	}
 }
 
-// onRenew extends a session that is running out, without the tunnel going down.
-//
-// It asks for the passphrase rather than taking a click, and that is the point
-// rather than an inconvenience. A session has an end because an authorised one
-// is a window in which anything on this host can use the key through it; a
-// button that extends it unattended would remove the end while appearing to
-// keep it.
-// askToRenew is a dialogue and not a row on the main screen, and that was
-// measured rather than preferred: the connected screen is already the tallest
-// this window gets, a button alone put it forty points past a height it cannot
-// grow past, and a passphrase field beside it ninety. It also puts renewal
-// where the other two things needing an answer already are.
-//
-// Declining is a real answer, and once. The notice stays on the screen, so
-// somebody who was in the middle of something is not asked again by a window
-// that has already taken their focus once.
+// onConnect is the green button on the main page.
+func (u *ui) onConnect() {
+	e := u.latest
+	kid := u.selected
+	if kid == "" && !e.ProfilesHidden {
+		u.say("Choose a profile first.", false)
+		return
+	}
+	label := "the profile the module holds"
+	if p, ok := e.ProfileByKID(kid); ok {
+		label = p.Label
+	}
+	u.approve("Connect", label, "Connect",
+		func(ctx context.Context, pass []byte) error { return u.sess.Connect(ctx, kid, pass) },
+		func(err error) {
+			if err != nil {
+				u.say(humanError(err), !errors.Is(err, errNoProfileChosen))
+			}
+		})
+}
+
+// askToRenew offers another session before this one ends. It asks for an
+// approval rather than taking a click, and that is the point rather than an
+// inconvenience: a session has an end because an authorised one is a window in
+// which anything on this host can use the key through it.
 func (u *ui) askToRenew() {
 	if u.renewOpen {
 		return
 	}
 	u.renewOpen = true
 	u.present()
-
-	pass := widget.NewPasswordEntry()
-	pass.SetPlaceHolder("HEM passphrase")
-	ask := "Type the passphrase to authorise another one - the tunnel stays up."
-	if u.phone {
-		pass.SetPlaceHolder("HEM passphrase, or leave empty for the phone")
-		ask = "Type the passphrase, or leave it empty and approve on your\nphone, to authorise another one - the tunnel stays up."
-	}
-
-	body := container.NewVBox(
-		widget.NewLabel("This session is about to end and the tunnel will close.\n"+ask),
-		pass,
-	)
-	d := dialog.NewCustomConfirm("Stay connected?", "Stay connected", "Let it end", body,
-		func(ok bool) {
+	u.approve("Stay connected?", "The session is ending - approve another one, the tunnel stays up.", "Renew",
+		func(ctx context.Context, pass []byte) error { return u.sess.Renew(ctx, pass) },
+		func(err error) {
 			u.renewOpen = false
-			if !ok {
-				return
+			switch {
+			case err == nil:
+				u.warned = false
+				u.say("Session renewed.", false)
+			case errors.Is(err, errCancelled):
+				u.say("The session was not renewed; the tunnel closes when it ends.", false)
+			default:
+				u.say(humanError(err), true)
 			}
-			u.renew([]byte(pass.Text))
-			pass.SetText("")
-		}, u.win)
-	d.Resize(fyne.NewSize(windowWidth-dialogInset, 200*uiScale))
-	d.Show()
+		})
 }
 
-// renew spends the passphrase on another token and hands it to the component.
-//
-// It asks for the passphrase rather than taking a click, and that is the point
-// rather than an inconvenience. A session has an end because an authorised one
-// is a window in which anything on this host can use the key through it; a
-// button that extended it unattended would remove the end while appearing to
-// keep it.
-func (u *ui) renew(pass []byte) {
-	if len(pass) == 0 && !u.phone {
-		u.setNotice("No passphrase given, so the session was not renewed.", false)
-		return
-	}
-	// Off this goroutine, for the reason connecting is: the passphrase costs
-	// 600,000 rounds of PBKDF2 before anything reaches the network.
-	go func() {
-		if err := u.sess.Renew(context.Background(), pass); err != nil {
-			fyne.Do(func() { u.setNotice(humanError(err), true) })
-			return
-		}
-		fyne.Do(func() {
-			// The new expiry arrives from the component, like every other fact
-			// about the tunnel. All this does is stop showing the warning.
-			u.warned = false
-			u.setNotice("Session renewed.", false)
-		})
-	}()
+// onDelete removes a locked profile after a confirmation and an approval.
+func (u *ui) onDelete(p Profile) {
+	var pop *widget.PopUp
+	pop = u.modal(theme.DeleteIcon(), "Delete this profile?", []fyne.CanvasObject{
+		centred(bold(p.Label)),
+		centred(muted("Its identity key is erased from the HEM and cannot be recovered. The servers keep a peer nobody can use.")),
+	},
+		widget.NewButton("Cancel", func() { pop.Hide() }),
+		danger("Delete", func() {
+			pop.Hide()
+			u.approve("Delete profile", p.Label, "Delete",
+				func(ctx context.Context, pass []byte) error { return u.sess.Delete(ctx, p.KID, pass) },
+				func(err error) {
+					if err != nil && !errors.Is(err, errCancelled) {
+						u.say(humanError(err), true)
+					}
+				})
+		}))
+	pop.Show()
 }
 
 // installCloseIntercept makes the architecture visible at the one moment it
@@ -878,65 +473,65 @@ func (u *ui) installCloseIntercept() {
 	u.win.SetCloseIntercept(u.askToClose)
 }
 
+// onClose is the footer's Close: into the tray where there is one, the tunnel
+// staying up; without a tray it is leaving, asked the way the title bar asks.
+func (u *ui) onClose() {
+	if u.hasTr {
+		u.win.Hide()
+		return
+	}
+	u.askToClose()
+}
+
 // askToClose is the single place that decides what leaving means, because there
-// is more than one way to ask for it and they were not agreeing: the window made
-// somebody confirm, and the tray's Quit - the same decision, two clicks away -
-// ended the tunnel without a word.
+// is more than one way to ask for it and they were not agreeing.
 func (u *ui) askToClose() {
 	if u.latest.State != Connected {
 		u.quit()
 		return
 	}
 	// The question needs a window to be asked in. Reached from the tray the
-	// window may be hidden, and a dialogue drawn on a hidden window is, from the
+	// window may be hidden, and a modal drawn on a hidden window is, from the
 	// outside, an application that has stopped responding.
 	u.present()
-
 	msg := "Closing this window disconnects the tunnel."
-	dismiss := "Stay connected"
+	stay := "Stay connected"
 	if u.hasTr {
 		msg = "Closing this window disconnects the tunnel. It can wait in the tray instead, with the tunnel up."
-		dismiss = "Keep it in the tray"
+		stay = "Keep in tray"
 	}
-	d := dialog.NewConfirm("Disconnect?", msg, func(leave bool) {
-		if leave {
-			u.quit()
-			return
-		}
-		// Declining is not cancelling, where there is a tray: what was offered
-		// was to put the window away and keep the tunnel, so put it away.
-		// Hiding and not minimising is the difference somebody actually sees -
-		// a minimised window keeps its place in the task bar, so it looks as
-		// though nothing was sent anywhere.
-		if u.hasTr {
-			u.win.Hide()
-		}
-	}, u.win)
-	d.SetConfirmText("Disconnect and close")
-	d.SetDismissText(dismiss)
-	d.Show()
+	var pop *widget.PopUp
+	pop = u.modal(theme.LogoutIcon(), "Disconnect?", []fyne.CanvasObject{centred(muted(msg))},
+		widget.NewButton(stay, func() {
+			pop.Hide()
+			if u.hasTr {
+				u.win.Hide()
+			}
+		}),
+		danger("Disconnect", func() { pop.Hide(); u.quit() }))
+	pop.Show()
 }
 
-// present brings the window back from wherever it went.
-//
-// Show on its own is not enough, and Windows is where that shows: a window put
-// down by the task bar is minimised rather than hidden, and showing something
-// already shown does nothing at all - the task bar entry blinks and the window
-// stays where it was. Asking for focus is what raises it.
+// present brings the window back from wherever it went. Show on its own is not
+// enough on Windows, where a window put down by the task bar is minimised
+// rather than hidden; asking for focus is what raises it.
 func (u *ui) present() {
 	u.win.Show()
 	u.win.RequestFocus()
+	u.centre()
 }
 
-// quit ends the session and the process together.
-//
-// Closing the window is not enough and the tray is why: a tray icon tells the
-// toolkit the application is meant to outlive its windows, so closing the last
-// one left the process running with nothing on screen. For most applications
-// that is the point of a tray. Here it contradicts the arrangement the whole
-// design rests on - the window is the session, and a process that survives it
-// is one holding a credential nobody is watching, which is the thing this
-// client exists not to do.
+// centre puts the window in the middle of the screen. With the display asleep
+// or none connected Fyne finds no monitor and panics (Encedo Bridge): the
+// window then stays where it is.
+func (u *ui) centre() {
+	defer func() { _ = recover() }()
+	u.win.CenterOnScreen()
+}
+
+// quit ends the session and the process together: the window is the session,
+// and a process that survives it is one holding a credential nobody is
+// watching, which is the thing this client exists not to do.
 func (u *ui) quit() {
 	_ = u.sess.Close()
 	u.app.Quit()
@@ -944,30 +539,47 @@ func (u *ui) quit() {
 
 // installTray records whether a tray exists rather than assuming one. Stock
 // GNOME has none, and on such a desktop the gesture that means "keep the
-// session" does not exist - so the close dialogue stops offering it instead of
-// promising what the desktop will not honour.
+// session" does not exist.
 func (u *ui) installTray() {
 	desk, ok := u.app.(desktop.App)
 	if !ok {
 		return
 	}
-	// Asked before anything is offered. The toolkit accepts a tray menu on any
-	// desktop and finds out later whether one exists - see tray_linux.go - and
-	// a window that hides itself into a tray that is not there is a live tunnel
-	// nobody can reach.
 	if !trayAvailable() {
 		return
 	}
 	desk.SetSystemTrayMenu(fyne.NewMenu(windowTitle,
 		fyne.NewMenuItem("Show", u.present),
 		fyne.NewMenuItem("Disconnect", func() { _ = u.sess.Disconnect() }),
-		// A tray with no way out is a trap: minimising to it is what keeps the
-		// session, so it has to offer the other thing too - and it asks the
-		// same question the window asks, rather than ending a live tunnel from
-		// a menu without one.
 		fyne.NewMenuItem("Quit", u.askToClose),
 	))
 	u.hasTr = true
+}
+
+// rememberedHEM is what was stored, unless what was stored is the address the
+// default used to be. See legacyHEM.
+func rememberedHEM(stored string) string {
+	if strings.TrimSpace(stored) == legacyHEM {
+		return defaultHEM
+	}
+	return stored
+}
+
+// applyHEM remembers the address and points the session at it. Remembered
+// because it is set once per machine: asking again every launch would be asking
+// somebody to retype a constant.
+func (u *ui) applyHEM(url string) {
+	url = strings.TrimSpace(url)
+	if url == "" {
+		url = defaultHEM
+		u.hemEntry.SetText(url)
+	}
+	u.app.Preferences().SetString(prefHEM, url)
+	// Only something that has not connected yet can be pointed elsewhere, and
+	// both implementations happen to offer it.
+	if h, ok := u.sess.(interface{ setHEM(string) }); ok {
+		h.setHEM(url)
+	}
 }
 
 // fmtLeft renders a remaining time the way somebody reads a clock, not the way

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +34,19 @@ type fakeSession struct {
 
 	hem  string
 	stop chan struct{}
+
+	// profiles is what the stand-in's module "holds"; active the one connected.
+	profiles []Profile
+	active   string
+}
+
+// fakeProfiles is the stand-in's list: a locked profile and an editable tree,
+// so both kinds are on screen.
+func fakeProfiles() []Profile {
+	return []Profile{
+		{KID: "a1b2c3d4e5f60718293a4b5c6d7e8f90", Label: "Head office", Addrs: []string{"10.99.0.7/32"}, Locked: true},
+		{KID: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", Label: "Lab", Addrs: []string{"10.42.0.5/24"}},
+	}
 }
 
 // Compressed timings. Real ones are ~120 s between handshakes and hours of
@@ -50,10 +65,11 @@ const (
 
 func newFakeSession() *fakeSession {
 	f := &fakeSession{
-		events: make(chan Event, 16),
-		state:  NoModule,
-		hem:    defaultHEM,
-		stop:   make(chan struct{}),
+		events:   make(chan Event, 16),
+		state:    NoModule,
+		hem:      defaultHEM,
+		stop:     make(chan struct{}),
+		profiles: fakeProfiles(),
 	}
 	go f.run()
 	return f
@@ -61,8 +77,21 @@ func newFakeSession() *fakeSession {
 
 func (f *fakeSession) Events() <-chan Event { return f.events }
 
-func (f *fakeSession) Connect(ctx context.Context, passphrase []byte) error {
+func (f *fakeSession) Connect(ctx context.Context, kid string, passphrase []byte) error {
 	f.mu.Lock()
+	if kid == "" && len(f.profiles) > 0 {
+		kid = f.profiles[0].KID
+	}
+	var chosen Profile
+	for _, p := range f.profiles {
+		if p.KID == kid {
+			chosen = p
+		}
+	}
+	if chosen.KID == "" {
+		f.mu.Unlock()
+		return errors.New("no such profile")
+	}
 	if f.state != Ready {
 		f.mu.Unlock()
 		return errors.New("no module, or already connected")
@@ -72,6 +101,7 @@ func (f *fakeSession) Connect(ctx context.Context, passphrase []byte) error {
 		return errors.New("the passphrase is empty")
 	}
 	f.state = Connecting
+	f.active = kid
 	f.mu.Unlock()
 	f.emit()
 
@@ -83,7 +113,7 @@ func (f *fakeSession) Connect(ctx context.Context, passphrase []byte) error {
 		}
 		f.mu.Lock()
 		f.state = Connected
-		f.peer = "head office"
+		f.peer = strings.ToLower(chosen.Label)
 		f.expiry = time.Now().Add(fakeSessionLen)
 		f.last = time.Now()
 		f.mu.Unlock()
@@ -158,7 +188,7 @@ func (f *fakeSession) triggerFailover() {
 // connectWith is Connect without a context, for a script that has no caller to
 // cancel it.
 func (f *fakeSession) connectWith(pass string) {
-	_ = f.Connect(context.Background(), []byte(pass))
+	_ = f.Connect(context.Background(), "", []byte(pass))
 }
 
 // expireIn moves the end of the session, which is how a scenario reaches the
@@ -239,12 +269,18 @@ func (f *fakeSession) snapshot() Event {
 	e := Event{
 		State: f.state, Peer: f.peer, HEM: f.hem, ExpiresAt: f.expiry,
 		LastHandshake: f.last, Rx: f.rx, Tx: f.tx,
+		Profiles: append([]Profile(nil), f.profiles...),
 	}
-	// Only while there is a tunnel, because that is when there is an interface
-	// to have an address. A stand-in that fills a field the real thing leaves
-	// empty is a stand-in that hides a bug rather than standing in for one.
-	if f.state == Connected {
-		e.Addrs = []string{"10.99.0.7/32"}
+	// Addresses only while there is a tunnel, because that is when there is an
+	// interface to have an address. A stand-in that fills a field the real
+	// thing leaves empty is a stand-in that hides a bug rather than standing
+	// in for one.
+	switch f.state {
+	case Connecting, Connected, Disconnecting:
+		e.Active = f.active
+		if p, ok := e.ProfileByKID(f.active); ok && f.state == Connected {
+			e.Addrs = p.Addrs
+		}
 	}
 	return e
 }
@@ -298,6 +334,22 @@ func (f *fakeSession) Import(ctx context.Context, passphrase []byte, p provision
 // Renew pushes the scripted session's expiry out, so the renewal screen can be
 // walked through without a module. On the compressed clock the stand-in runs,
 // that is a minute rather than eight hours.
+// Delete removes a profile from the stand-in's list.
+func (f *fakeSession) Delete(ctx context.Context, kid string, passphrase []byte) error {
+	defer session.Zero(passphrase)
+	f.mu.Lock()
+	for i, p := range f.profiles {
+		if p.KID == kid {
+			f.profiles = append(f.profiles[:i:i], f.profiles[i+1:]...)
+			f.mu.Unlock()
+			f.emitNotice(fmt.Sprintf("Profile %q deleted.", p.Label))
+			return nil
+		}
+	}
+	f.mu.Unlock()
+	return errors.New("no such profile")
+}
+
 func (f *fakeSession) Renew(ctx context.Context, passphrase []byte) error {
 	defer session.Zero(passphrase)
 

@@ -7,6 +7,29 @@ This describes where the tunnel runs, what crosses the boundary between an
 unprivileged window and a privileged component, and what each of the three
 platforms makes of that. It does not describe the interface itself.
 
+## The window since 1.0
+
+The look and layout of hem-ssh-agent's window, itself taken from Encedo Bridge
+(owner, 2026-12-31): one size in every state (460 x 520), a heading with the
+state's icon and the HEM's host in grey under it, a card with the list - the
+module's **VPN profiles** here, where the agent lists keys - and a footer with
+Settings and About as icons on the left, the message on one line in the middle,
+Close and one green button on the right. A row is the profile's name, what it
+claims for addresses (the live counters while it is connected) and a menu
+(Connect or Disconnect, Copy key id, Delete for a locked profile); tapping a row
+chooses it, and with one profile it is chosen already. The list comes from the
+module's anonymous key search when it appears and after an import or a delete;
+a module that lists keys only to a token says so and is asked at Connect, as
+before.
+
+Approvals are modals: with a paired phone the phone is asked at once and a
+countdown shown (Cancel, Use password), without one the passphrase. Settings is
+a page of its own: the HEM address, the appearance (System, Light, Dark - kept
+in the preferences; `-theme` wins for one run), and the diagnostics the old
+Advanced panel held, with the stand-in's buttons. The version and the commit
+are in About only. `TestPagesFitTheWindow` and `TestModalsFitTheWindow` measure
+every page and modal against the window, since it cannot grow.
+
 ## The rule that comes first
 
 **The command-line client does not change.** `wg-hem up` stays what it is: a

@@ -195,7 +195,7 @@ func (u *ui) previewImport(name string, r io.Reader) *importPreview {
 		// in the module and nobody told what to send the server.
 		busy(true)
 		if len(secret) == 0 {
-			say("Approve on your phone - two requests, one after the other.", widget.MediumImportance)
+			say("Approve on your phone.", widget.MediumImportance)
 		} else {
 			say("Importing - this takes a few seconds while the module works.", widget.MediumImportance)
 		}
@@ -219,7 +219,7 @@ func (u *ui) previewImport(name string, r io.Reader) *importPreview {
 	pass.OnSubmitted = func(string) { importBtn.OnTapped() }
 
 	d.SetButtons([]fyne.CanvasObject{cancel, importBtn})
-	d.Resize(fyne.NewSize(windowWidth-dialogInset, compactHeight-40*uiScale))
+	d.Resize(fyne.NewSize(windowWidth-dialogInset, windowHeight-60*uiScale))
 	d.Show()
 	return &importPreview{pass: pass, status: status, importBtn: importBtn}
 }
@@ -344,7 +344,7 @@ func (u *ui) showHandoff(res provision.Result) {
 		tail)
 
 	d := dialog.NewCustom("Tell the server", "Done", body, u.win)
-	d.Resize(fyne.NewSize(windowWidth-dialogInset, compactHeight-40*uiScale))
+	d.Resize(fyne.NewSize(windowWidth-dialogInset, windowHeight-60*uiScale))
 	d.Show()
 }
 

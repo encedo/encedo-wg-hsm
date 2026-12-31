@@ -146,7 +146,7 @@ func TestAMissingComponentSaysSo(t *testing.T) {
 	s := newLiveSession("https://127.0.0.1:1", "/nonexistent/wg-hem.sock")
 	defer s.Close()
 
-	err := s.Connect(t.Context(), []byte("passphrase"))
+	err := s.Connect(t.Context(), "", []byte("passphrase"))
 	if err == nil {
 		t.Fatal("connecting with no device and no component succeeded")
 	}

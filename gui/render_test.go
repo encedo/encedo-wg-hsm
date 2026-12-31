@@ -133,10 +133,17 @@ func TestRenderStates(t *testing.T) {
 			defer u.win.Close()
 			u.build()
 
-			if tc.advanced {
-				u.advBox.SetChecked(true)
+			e := tc.event
+			if e.Profiles == nil && e.State != NoModule {
+				e.Profiles = fakeProfiles()
 			}
-			u.render(tc.event)
+			if e.State == Connected || e.State == Connecting {
+				e.Active = fakeProfiles()[0].KID
+			}
+			u.render(e)
+			if tc.advanced {
+				u.openSettings()
+			}
 			u.resizeForContent()
 
 			// Render at each scale a real display might ask for. Nothing here
@@ -227,7 +234,6 @@ func TestRenderScenario(t *testing.T) {
 			}
 		}
 		u.render(last)
-		u.renderCountdown(last)
 		writeShot(t, dir, fmt.Sprintf("flow-%d", i), 1, u.win.Canvas().Capture())
 		t.Logf("step %d: %s -> %s", i, s.what, last.State)
 	}
@@ -260,4 +266,37 @@ func TestRenderImport(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	writeShot(t, dir, "10-import-handoff", 1, u.win.Canvas().Capture())
+}
+
+// TestRenderModals draws the approvals and the other modals over the list.
+func TestRenderModals(t *testing.T) {
+	dir := shotDir(t)
+	if dir == "" {
+		t.Skip("set WG_GUI_SHOTS to a directory to render the interface")
+	}
+	open := map[string]func(u *ui){
+		"m1-password": func(u *ui) { u.askPassword("Connect", "Head office", "Connect", nil, func(error) {}) },
+		"m2-phone":    func(u *ui) { u.showWait("Head office", func() {}, func() {}) },
+		"m3-delete":   func(u *ui) { u.onDelete(fakeProfiles()[0]) },
+		"m4-about":    func(u *ui) { u.about() },
+	}
+	for name, show := range open {
+		t.Run(name, func(t *testing.T) {
+			a := test.NewApp()
+			defer a.Quit()
+			a.Settings().SetTheme(shotTheme(t))
+			u := &ui{app: a, sess: newFakeSession()}
+			defer u.sess.Close()
+			u.win = test.NewWindow(nil)
+			defer u.win.Close()
+			u.build()
+			u.resizeForContent()
+			u.render(Event{State: Ready, Profiles: fakeProfiles()})
+			show(u)
+			writeShot(t, dir, name, 2, u.win.Canvas().Capture())
+			if u.wait != nil {
+				u.hideWait(u.wait)
+			}
+		})
+	}
 }

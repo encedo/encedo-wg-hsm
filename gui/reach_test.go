@@ -33,8 +33,8 @@ func TestTheAdvancedPanelFits(t *testing.T) {
 			defer u.win.Close()
 			u.build()
 
-			u.advBox.SetChecked(true)
 			u.render(tc.event)
+			u.openSettings()
 
 			if need := u.win.Content().MinSize().Width; need > windowWidth {
 				t.Errorf("the panel needs %.1f of width and the window is %d:\n%s", need, windowWidth, u.advText.Text)

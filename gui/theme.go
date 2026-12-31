@@ -181,7 +181,34 @@ func (encedoTheme) Icon(n fyne.ThemeIconName) fyne.Resource { return theme.Defau
 const uiScale = 1
 
 func (encedoTheme) Size(n fyne.ThemeSizeName) float32 {
+	// Rounder than the toolkit's own, as Encedo Bridge and hem-ssh-agent: a
+	// modal 16, buttons, fields and cards 8. A pop-up reads the popup radius,
+	// not the dialog one.
+	switch n {
+	case theme.SizeNamePopupRadius, theme.SizeNameDialogRadius:
+		return 16 * uiScale
+	case theme.SizeNameButtonRadius, theme.SizeNameInputRadius, theme.SizeNameCardRadius:
+		return 8 * uiScale
+	}
 	// Every size here is in device-independent units, so this and the display
 	// scale multiply cleanly. There is not a pixel constant in the program.
 	return theme.DefaultTheme().Size(n) * uiScale
+}
+
+// prefTheme is where the Appearance chosen in Settings is kept: "system",
+// "light" or "dark". -theme, when given, wins for that run.
+const prefTheme = "theme"
+
+var themeLabels = []string{"System", "Light", "Dark"}
+
+func themeName(label string) string { return strings.ToLower(label) }
+
+func themeLabel(name string) string {
+	switch strings.ToLower(name) {
+	case "light":
+		return "Light"
+	case "dark":
+		return "Dark"
+	}
+	return "System"
 }

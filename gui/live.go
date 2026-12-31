@@ -49,6 +49,13 @@ type liveSession struct {
 	// nothing without knowing which.
 	ifKID string
 
+	// profiles is the module's list as its anonymous search gave it, hidden
+	// when the device lists keys only to a token; active is the profile a
+	// Connect is working on, before ifKID is known to the component.
+	profiles []Profile
+	hidden   bool
+	active   string
+
 	// phone is whether the module has an Authenticator app paired with it, asked
 	// each time the module appears. Carried on every Ready event, since that is
 	// the screen that offers it.
@@ -72,9 +79,12 @@ func (s *liveSession) Events() <-chan Event { return s.events }
 // so the identity has to be settled before the token that depends on it can be
 // asked for. See docs/ARCHITECTURE-GUI.md, "Which identity, and why the order is
 // forced".
-func (s *liveSession) Connect(ctx context.Context, passphrase []byte) error {
+func (s *liveSession) Connect(ctx context.Context, kid string, passphrase []byte) error {
 	defer session.Zero(passphrase)
 
+	s.mu.Lock()
+	s.active = kid
+	s.mu.Unlock()
 	s.emit(Event{State: Connecting, HEM: s.hemURL})
 
 	dev := s.device(passphrase, sessionLength,
@@ -116,11 +126,17 @@ func (s *liveSession) Connect(ctx context.Context, passphrase []byte) error {
 			Notice: "Working out the key from your passphrase. On some machines this takes a few seconds."})
 	}
 
-	ids, err := config.Identities(ctx, client, auth.Token)
-	if err != nil {
-		return fail(err)
+	ifKID := kid
+	if ifKID == "" {
+		ids, err := config.Identities(ctx, client, auth.Token)
+		if err != nil {
+			return fail(err)
+		}
+		ifKID, err = pickIdentity(ids, s.ChooseIdentity)
 	}
-	ifKID, err := pickIdentity(ids, s.ChooseIdentity)
+	s.mu.Lock()
+	s.active = ifKID
+	s.mu.Unlock()
 	if err != nil {
 		// Declining to choose is not a failure, and drawing it as one would
 		// tell somebody their module is broken because they pressed Cancel.
@@ -295,6 +311,15 @@ func (s *liveSession) emit(e Event) {
 	if e.State == Ready {
 		e.Phone = s.phone
 	}
+	e.Profiles, e.ProfilesHidden = s.profiles, s.hidden
+	switch e.State {
+	case Connecting, Connected, Disconnecting:
+		if e.Active == "" {
+			e.Active = s.active
+		}
+	default:
+		s.active = ""
+	}
 	s.last = e
 	s.mu.Unlock()
 
@@ -410,6 +435,7 @@ func (s *liveSession) watch(ctx context.Context) {
 			present, why = now, reason
 			if present {
 				s.askPhone(ctx)
+				s.askProfiles(ctx)
 				s.emit(Event{State: Ready, HEM: s.hemURL})
 			} else {
 				s.emit(Event{State: NoModule, HEM: s.hemURL, Reach: reason})
@@ -438,6 +464,83 @@ func (s *liveSession) askPhone(ctx context.Context) {
 	s.mu.Lock()
 	s.phone = paired
 	s.mu.Unlock()
+}
+
+// errListHidden is the token a profile listing does without: asked for one, the
+// device has said it lists keys only to a token.
+var errListHidden = errors.New("the module lists its profiles only after sign-in")
+
+// askProfiles reads the module's list of profiles without a token - the search
+// a device with allow_keysearch answers anonymously - so the window can show
+// them before anybody signs in. Asked when the module appears and after
+// anything that changes the list.
+func (s *liveSession) askProfiles(ctx context.Context) {
+	s.mu.Lock()
+	url := s.hemURL
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, presenceTimeout)
+	defer cancel()
+	none := func(context.Context, string) (string, error) { return "", errListHidden }
+	ids, err := config.Identities(ctx, hem.NewClient(url, hem.Config{}), none)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case errors.Is(err, errListHidden):
+		s.profiles, s.hidden = nil, true
+	case err != nil:
+		// Not known, which is not the same as none: a list that says "no
+		// profiles" over a failed search would send somebody to import one.
+		s.profiles, s.hidden = nil, true
+	default:
+		s.profiles, s.hidden = profilesOf(ids), false
+	}
+}
+
+// profilesOf turns what config lists into what the window draws.
+func profilesOf(ids []config.Identity) []Profile {
+	out := make([]Profile, 0, len(ids))
+	for _, id := range ids {
+		p := Profile{KID: id.KID, Label: id.Label, Locked: id.Locked}
+		for _, a := range id.Addrs {
+			p.Addrs = append(p.Addrs, a.String())
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// Delete removes one locked profile. One approval, for keymgmt:del alone.
+func (s *liveSession) Delete(ctx context.Context, kid string, passphrase []byte) error {
+	defer session.Zero(passphrase)
+	s.mu.Lock()
+	var target Profile
+	for _, p := range s.profiles {
+		if p.KID == kid {
+			target = p
+		}
+	}
+	s.mu.Unlock()
+	if !target.Locked {
+		return session.Fail(session.KindUsage, "only a locked profile can be deleted here")
+	}
+	dev := s.device(passphrase, time.Hour,
+		func(msg string) { s.emit(Event{State: s.state(), HEM: s.hemURL, Notice: msg}) })
+	dev.Expect = []string{"keymgmt:del"}
+	client, auth, err := dev.Connect(ctx)
+	if err != nil {
+		return byPhone(dev, err)
+	}
+	defer auth.Wipe()
+	tok, err := auth.Token(ctx, "keymgmt:del")
+	if err != nil {
+		return byPhone(dev, err)
+	}
+	if err := client.DeleteKey(ctx, tok, kid); err != nil {
+		return session.Classify(err, session.KindDevice, "deleting the profile")
+	}
+	s.askProfiles(ctx)
+	s.emit(Event{State: s.state(), HEM: s.hemURL, Notice: fmt.Sprintf("Profile %q deleted.", target.Label)})
+	return nil
 }
 
 // device is how each of Connect, Renew and Import reaches the module. An empty
@@ -601,6 +704,9 @@ func (s *liveSession) Import(ctx context.Context, passphrase []byte, p provision
 	if err != nil {
 		return provision.Result{}, importFailure(byPhone(dev, err), cleanup)
 	}
+	// The list now has one more; the window shows it without a restart.
+	s.askProfiles(ctx)
+	s.emit(Event{State: s.state(), HEM: s.hemURL})
 	return res, nil
 }
 

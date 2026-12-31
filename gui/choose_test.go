@@ -125,7 +125,7 @@ func TestIdentityChooserFits(t *testing.T) {
 	}
 	// A dialogue is inset in the window and carries a title bar and a row of
 	// buttons of its own, so it cannot have the whole height to itself.
-	if room := float32(compactHeight) - dialogChrome; need.Height > room {
+	if room := float32(windowHeight) - dialogChrome; need.Height > room {
 		t.Errorf("the chooser needs %.1f of height and a dialogue in this window has about %.1f",
 			need.Height, room)
 	}
