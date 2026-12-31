@@ -1,7 +1,7 @@
 # WireGuard configuration as one binary TLV blob (proposal)
 
 Status: the HEM profile below is **implemented** (`internal/profile`, Encedo WG
-1.0, 2026-12-31); the standalone blob is still a proposal · 2026-12-22
+0.9.5, 2026-12-31); the standalone blob is still a proposal · 2026-12-22
 
 A compact binary encoding of a complete WireGuard client configuration — every
 option of `wg` and `wg-quick` — in one blob. It is meant for places where the
@@ -33,13 +33,13 @@ The two formats can share one codec.
 
 ## In a HEM key: the locked profile
 
-Encedo WG 1.0 stores a whole configuration in the `descr` of its own identity
+Encedo WG (since 0.9.5) stores a whole configuration in the `descr` of its own identity
 key, created in one `keymgmt/create` with `mode: "ECDH_RAW,DESCR_RO"` (firmware
 1.4): the description is then read-only for the life of the key, so the
 configuration needs no MAC. In that place the stream differs from the
 standalone blob in two ways:
 
-- **Framing.** `WG:cf:` (6 B) and version `0x01`, not `WG` and version: the
+- **Framing.** `ETSWGC` (6 B) and version `0x01`, not `WG` and version: the
   device answers an anonymous key search only for a `descr` prefix of at least
   6 bytes, and that search is what lets a window list the profiles before
   anybody logs in. Like the standalone blob, no terminator and no padding; at

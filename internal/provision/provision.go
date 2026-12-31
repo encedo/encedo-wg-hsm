@@ -61,7 +61,7 @@ type Params struct {
 
 	// Editable writes the tree of WG:if:/WG:pr: records, which `wg-hem peer`
 	// can change later and which takes a pre-shared key. Without it - the
-	// default since 1.0 - the configuration is a locked profile in the
+	// default since 0.9.5 - the configuration is a locked profile in the
 	// identity key's own read-only description (locked.go, firmware 1.4).
 	Editable bool
 }

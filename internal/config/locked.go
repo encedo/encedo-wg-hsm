@@ -59,7 +59,7 @@ func loadProfile(ctx context.Context, tok TokenFunc, entry hem.KeyEntry, ring ke
 	t := &Tree{IfKID: entry.KID, IfLabel: entry.Label, Locked: true}
 	if ok, missing := IsLockedKey(entry.Flags); !ok {
 		return nil, fmt.Errorf("profile %q is on key %s, which is not %s: its description could be "+
-			"changed, so it is not used. Provision the profile again (firmware 1.4 or later)",
+			"changed, so it is not used. Provision the profile again (firmware 1.4.0 or later)",
 			entry.Label, entry.KID, missing)
 	}
 	// As in loadFrom: the identity's scope first, so one approval covers it.

@@ -8,9 +8,8 @@
 // section per peer, each opened by the peer's public key. What differs is the
 // framing and the subset:
 //
-//   - The record starts with the 6-byte magic "WG:cf:" and a version byte,
-//     like the WG:if: and WG:pr: records, not with the 2-byte "WG" of a
-//     standalone blob. The device answers an anonymous key search only for a
+//   - The record starts with the 6-byte magic "ETSWGC" and a version byte,
+//     not with the 2-byte "WG" of a standalone blob. The device answers an anonymous key search only for a
 //     descr prefix of at least 6 bytes, and that search is what lets a window
 //     list the profiles before anybody has logged in.
 //   - Only what this client applies is accepted. A private key or a
@@ -36,7 +35,7 @@ import (
 )
 
 // Magic is the descr prefix of a profile record.
-const Magic = "WG:cf:"
+const Magic = "ETSWGC"
 
 // Version is the format version, the byte after the magic. A change of the
 // tag set means a new version: a decoder refuses tags it does not know.

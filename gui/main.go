@@ -136,6 +136,13 @@ type ui struct {
 	hemEntry *widget.Entry
 	look     *widget.Select
 	advText  *widget.Label
+
+	// The tray: its menu, rebuilt only when what it says changes, and the
+	// icon it shows.
+	desk      desktop.App
+	trayMenu  *fyne.Menu
+	trayKey   string
+	trayShown fyne.Resource
 }
 
 func main() {
@@ -354,6 +361,7 @@ func (u *ui) render(e Event) {
 	}
 
 	u.checkExpiry(e)
+	u.renderTray()
 	// The build, not a number of the window's own: this is the line somebody
 	// reads out when the component has refused the window, and it has to be the
 	// one the component compared against.
@@ -548,12 +556,66 @@ func (u *ui) installTray() {
 	if !trayAvailable() {
 		return
 	}
-	desk.SetSystemTrayMenu(fyne.NewMenu(windowTitle,
-		fyne.NewMenuItem("Show", u.present),
-		fyne.NewMenuItem("Disconnect", func() { _ = u.sess.Disconnect() }),
-		fyne.NewMenuItem("Quit", u.askToClose),
-	))
+	u.desk = desk
+	u.trayMenu = fyne.NewMenu(windowTitle)
 	u.hasTr = true
+	u.renderTray()
+}
+
+// renderTray draws the tray as hem-ssh-agent's: the state (a line that does
+// nothing), one action that follows it, the window, Quit. Quit asks the
+// window's question, so a live tunnel is never ended from a menu without one;
+// it is last and named Quit, which is what keeps the toolkit from adding a
+// Quit of its own that would skip the question.
+func (u *ui) renderTray() {
+	if u.desk == nil {
+		return
+	}
+	e := u.latest
+	if i := trayIcon(e.State == Connected); i != u.trayShown {
+		u.trayShown = i
+		u.desk.SetSystemTrayIcon(i)
+	}
+	action := u.trayAction(e)
+	key := u.stateLine(e)
+	if action != nil {
+		key += "|" + action.Label
+	}
+	if key == u.trayKey {
+		return
+	}
+	u.trayKey = key
+	state := fyne.NewMenuItem(u.stateLine(e), nil)
+	state.Disabled = true
+	items := []*fyne.MenuItem{state, fyne.NewMenuItemSeparator()}
+	if action != nil {
+		items = append(items, action)
+	}
+	items = append(items, fyne.NewMenuItem("Open window", u.present),
+		fyne.NewMenuItemSeparator(), fyne.NewMenuItem("Quit", u.askToClose))
+	u.trayMenu.Items = items
+	u.desk.SetSystemTrayMenu(u.trayMenu)
+}
+
+// trayAction is the tray's one action for the state: Disconnect while
+// connected, Connect the chosen profile while ready, nothing otherwise. An
+// approval needs the window, so Connect brings it up first.
+func (u *ui) trayAction(e Event) *fyne.MenuItem {
+	switch {
+	case e.State == Connected:
+		return fyne.NewMenuItem("Disconnect", func() { _ = u.sess.Disconnect() })
+	case e.State != Ready:
+		return nil
+	case u.selected != "":
+		label := "Connect"
+		if p, ok := e.ProfileByKID(u.selected); ok {
+			label = "Connect " + oneLine(p.Label)
+		}
+		return fyne.NewMenuItem(label, func() { u.present(); u.onConnect() })
+	case e.ProfilesHidden:
+		return fyne.NewMenuItem("Connect", func() { u.present(); u.onConnect() })
+	}
+	return nil
 }
 
 // rememberedHEM is what was stored, unless what was stored is the address the

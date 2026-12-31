@@ -218,9 +218,9 @@ wg-hsm/
     ENCEDO-WG-CONFIGFREE-SPEC.md  <- spec for the config-free client (wg-hem)
 
   internal/                       <- shared by both CLIs
-    profile/                      <- the locked VPN profile (since 1.0, the default):
+    profile/                      <- the locked VPN profile (since 0.9.5, the default):
                                      the whole configuration in the identity key's own
-                                     descr, "WG:cf:" + v1 + the TLV of docs/WG-CONFIG-TLV.md,
+                                     descr, "ETSWGC" + v1 + the TLV of docs/WG-CONFIG-TLV.md,
                                      at most 255 B, written once by keymgmt/create with
                                      mode ECDH_RAW,DESCR_RO (firmware 1.4) and read-only
                                      after. config/locked.go loads it into the same Tree.
@@ -288,7 +288,7 @@ Release 0.9.4. Both clients build for six platforms; CI tests them on every
 push and uploads nothing. A `v*` tag runs `release.yml`, which signs Windows
 behind a reviewer and fills a draft GitHub Release; publishing it is by hand.
 Firmware 1.4 is required for the default, a locked profile (`DESCR_RO`, 255 B
-descr; firmware 1.4 ships with Encedo WG 1.0); `provision --editable` writes the
+descr; firmware 1.4.0 ships with Encedo WG 1.0); `provision --editable` writes the
 older tree of records, which needs 1.3. Either way the identity key is of mode
 `ECDH_RAW` (see "Important technical facts"). See `docs/RELEASING.md`.
 
@@ -473,7 +473,7 @@ let it end. With no terminal and no phone the session still just ends.
   each approval. A scope a held token already covers is answered from it with no
   prompt - the first Mac run printed "Approve on your phone" three times for one
   approval.
-- **A locked profile is the default since 1.0** (owner's decision 2026-12-23).
+- **A locked profile is the default since 0.9.5** (owner's decision 2026-12-23).
   `provision` makes one `keymgmt/create` with the profile as descr and mode
   `ECDH_RAW,DESCR_RO`, reads it back by search and requires the flags `ATT`,
   `ECDH_RAW`, `DESCR_RO` (`config.IsLockedKey`): firmware 1.3 ignores a mode over
@@ -483,7 +483,7 @@ let it end. With no terminal and no phone the session still just ends.
   no peer keys in the device: peers' public keys are in the profile, their KIDs
   computed locally, and the tunnel does their ECDH by public key, not ext_kid.
   `peer` refuses a locked profile; a change is a new profile (new key). No PSK
-  in a locked profile in 1.0 (it would need a key that does not exist yet at
+  in a locked profile yet (it would need a key that does not exist yet at
   create); `--editable` for that. The profile magic is 6 bytes because an
   anonymous search needs a prefix of at least 6. `TestHEMLocked` (hemci) runs
   only on firmware 1.4.

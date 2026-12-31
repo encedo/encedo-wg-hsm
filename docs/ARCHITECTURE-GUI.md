@@ -7,7 +7,7 @@ This describes where the tunnel runs, what crosses the boundary between an
 unprivileged window and a privileged component, and what each of the three
 platforms makes of that. It does not describe the interface itself.
 
-## The window since 1.0
+## The window since 0.9.5
 
 The look and layout of hem-ssh-agent's window, itself taken from Encedo Bridge
 (owner, 2026-12-31): one size in every state (460 x 520), a heading with the

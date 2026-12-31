@@ -23,7 +23,7 @@ const LockedMode = policy.RawMode + ",DESCR_RO"
 
 // ErrNoLockedMode is a device that did not make the key a locked profile needs:
 // firmware before 1.4 refuses the profile or ignores the mode.
-var ErrNoLockedMode = errors.New("the HEM did not create a locked profile: Encedo WG needs firmware 1.4 or later\n" +
+var ErrNoLockedMode = errors.New("the HEM did not create a locked profile: Encedo WG needs firmware 1.4.0 or later\n" +
 	"(key mode ECDH_RAW,DESCR_RO and a 255-byte description). Update the firmware, then provision")
 
 // Profile is the profile these parameters describe.

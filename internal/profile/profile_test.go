@@ -38,7 +38,7 @@ func TestTypicalMatchesTheDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "57473a63663a01" + // "WG:cf:" version 1
+	want := "45545357474301" + // "ETSWGC" version 1
 		"01050a0201611c" + // ADDR4 10.2.1.97/28
 		"3020" + hex.EncodeToString(func() []byte { k := key(0x41); return k[:] }()) +
 		"120cca6c77672e656e63652e646f" + // ENDPOINT_HOST 51820 wg.ence.do

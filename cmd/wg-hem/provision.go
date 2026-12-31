@@ -68,7 +68,7 @@ func cmdProvision(args []string) error {
 
 Writes a complete WireGuard configuration into the HEM as a locked VPN profile:
 a new identity key whose own description holds the whole configuration, which
-the HEM keeps read-only for the life of the key (firmware 1.4 or later). Up to
+the HEM keeps read-only for the life of the key (firmware 1.4.0 or later). Up to
 three or four peers fit. Changing it later means a new profile - a new key.
 
 With --editable it writes the tree of records instead: an identity key, one
