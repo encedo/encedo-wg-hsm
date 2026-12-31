@@ -46,7 +46,7 @@ func TestSecondIdentityAdoptsExistingPeers(t *testing.T) {
 
 	// The same peers, described exactly as before.
 	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-address", "10.0.0.8/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24,keepalive=25,label=hq",
 		"-peer", "pubkey="+peerKeyB+",endpoint=vpn.example.com:51820,allowed-ips=0.0.0.0/0,label=backup",
@@ -84,7 +84,7 @@ func TestAdoptRefusesDifferentSettings(t *testing.T) {
 	f.mu.Unlock()
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-address", "10.0.0.8/32",
 		// Same key, different routes.
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=192.168.0.0/16,label=hq",
@@ -113,7 +113,7 @@ func TestAdoptFlagTakesTheStoredSettings(t *testing.T) {
 	f.mu.Unlock()
 
 	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable", "-adopt",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree", "-adopt",
 		"-address", "10.0.0.8/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=192.168.0.0/16,label=hq",
 	); err != nil {
@@ -152,7 +152,7 @@ func TestAdoptRefusesAPeerWithAPSK(t *testing.T) {
 	f.mu.Unlock()
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable", "-adopt",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree", "-adopt",
 		"-address", "10.0.0.8/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.9.0.0/24,label=hq",
 	)
@@ -230,7 +230,7 @@ func TestPSKWrapIsBoundToItsPeer(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-address", "10.0.0.7/32", "-psk", "generate",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24,label=hq",
 		"-peer", "pubkey="+peerKeyB+",endpoint=198.51.100.1:51820,allowed-ips=10.1.0.0/24,label=backup",

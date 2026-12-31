@@ -415,12 +415,12 @@ func (t *Tunnel) usePeer(peer *config.Peer) error {
 
 	// In a tree the peer's key is in the device, so its static-static DH can be
 	// done with both operands inside. Recording that has to precede adding the
-	// peer, because adding it is what triggers the DH. A locked profile carries
-	// its peers' public keys and imports none, so its KIDs name nothing in the
+	// peer, because adding it is what triggers the DH. A profile carries its
+	// peers' public keys and imports none, so its KIDs name nothing in the
 	// device and the DH goes by public key.
 	var pub device.NoisePublicKey
 	copy(pub[:], peer.PubKey[:])
-	if !t.opts.Tree.Locked {
+	if t.opts.Tree.Profile == nil {
 		t.hsm.AddPeerKID(pub, peer.KID)
 	}
 

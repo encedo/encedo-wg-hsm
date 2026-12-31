@@ -127,6 +127,9 @@ type ui struct {
 	warned    bool
 	renewOpen bool
 
+	// form is the New VPN profile page while it is open.
+	form *newForm
+
 	// wait is the modal of an approval in flight (the phone's countdown), so
 	// the session's notices can be written into it.
 	wait *waitModal

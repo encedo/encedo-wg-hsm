@@ -36,6 +36,7 @@ type page int
 const (
 	pageMain page = iota
 	pageSettings
+	pageNew
 )
 
 // redraw draws the current page. Settings is drawn once when opened and left
@@ -45,7 +46,7 @@ func (u *ui) redraw() {
 	if u.win == nil {
 		return
 	}
-	if u.page == pageSettings {
+	if u.page != pageMain {
 		return
 	}
 	u.setPage(u.mainPage())
@@ -260,13 +261,16 @@ func (u *ui) mainPage() fyne.CanvasObject {
 		body.Add(widget.NewCard("", "", rows))
 	}
 	if e.State != NoModule {
-		imp := widget.NewButtonWithIcon("Import a .conf file...", theme.ContentAddIcon(), u.onImport)
-		imp.Importance = widget.LowImportance
-		imp.Alignment = widget.ButtonAlignLeading
-		if !ready {
-			imp.Disable()
+		add := widget.NewButtonWithIcon("New profile...", theme.ContentAddIcon(), func() { u.openNewProfile(nil, "") })
+		imp := widget.NewButtonWithIcon("Import a .conf file...", theme.FolderOpenIcon(), u.onImport)
+		for _, b := range []*widget.Button{add, imp} {
+			b.Importance = widget.LowImportance
+			b.Alignment = widget.ButtonAlignLeading
+			if !ready {
+				b.Disable()
+			}
 		}
-		body.Add(imp)
+		body.Add(container.NewHBox(add, imp))
 	}
 
 	settings := widget.NewButtonWithIcon("", theme.SettingsIcon(), u.openSettings)

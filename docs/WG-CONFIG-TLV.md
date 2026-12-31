@@ -50,9 +50,22 @@ standalone blob in two ways:
   nothing the tunnel carries out; a decoder refuses them by name. A peer must
   have an endpoint and at least one `AllowedIPs`.
 
+**Two kinds** (owner, 2026-12-31: the person chooses, and an attestation shows
+which): a *locked* profile is created with `mode: "ECDH_RAW,DESCR_RO"` and needs
+nothing more; an *editable* one is on a key of mode `ECDH_RAW` alone, written by
+`keymgmt/update` after the key exists, and carries two more tags - `0x16`
+PSK_WRAPPED (40 B) in a peer section, the pre-shared key wrapped inside the
+device under the identity's self-ECDH with context `ENC-WG-PSK-v2|<peer KID>`,
+and `0x7F` MAC (32 B) as the very last TLV: HMAC-SHA2-256 computed by the device
+with `ext_kid = kid` over `"ETSWGC-MAC-v1" || identity public key || record up to
+the MAC`. A reader verifies it in the device before using the profile, so a
+change needs `keymgmt:use` of that key, not only `keymgmt:upd`. Editing keeps the
+key, so the servers keep its public key. The MAC and a PSK cost room: one peer
+with a host name and a PSK, two with addresses.
+
 A reader checks the key as well as the bytes: its type must carry `ATT` (made
-in the device, so the KID cannot come back with another description), `ECDH_RAW`
-and `DESCR_RO`. Firmware 1.3 ignores a `mode` over 16 characters and would make a
+in the device, so the KID cannot come back with another description) and
+`ECDH_RAW`; `DESCR_RO` makes it locked, without it the MAC is required. Firmware 1.3 ignores a `mode` over 16 characters and would make a
 plain key, so a writer reads the key back and deletes it when a flag is missing.
 Peers have no names here; a peer is shown by its endpoint, and the profile by
 its key's label, which `DESCR_RO` leaves changeable.

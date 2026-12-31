@@ -45,10 +45,11 @@ type Identity struct {
 	// ordered by - see describe.
 	Created int64
 
-	// Locked is a profile in the key's own read-only descr (locked.go)
-	// rather than a tree of records. Like Addrs it is what the record looks
-	// like, not yet checked: LoadIdentity checks the key's flags.
-	Locked bool
+	// Profile is a profile in the key's own descr (locked.go) rather than a
+	// tree of records; Locked one the device keeps read-only (DESCR_RO). Like
+	// Addrs, what the device reports, not yet checked: LoadIdentity checks.
+	Profile bool
+	Locked  bool
 }
 
 // ChooseFunc is asked which identity to use, and only when there is a real
@@ -131,7 +132,8 @@ func describe(entries []hem.KeyEntry) []Identity {
 	for _, e := range entries {
 		id := Identity{KID: e.KID, Label: e.Label, Created: e.Created}
 		if profile.IsProfile(e.Descr) {
-			id.Locked = true
+			id.Profile = true
+			id.Locked, _ = IsLockedKey(e.Flags)
 			if p, err := profile.Decode(e.Descr); err == nil {
 				id.Addrs = p.Addrs
 			}

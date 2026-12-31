@@ -59,11 +59,13 @@ type Params struct {
 	// differ from the ones asked for.
 	Adopt bool
 
-	// Editable writes the tree of WG:if:/WG:pr: records, which `wg-hem peer`
-	// can change later and which takes a pre-shared key. Without it - the
-	// default since 0.9.5 - the configuration is a locked profile in the
-	// identity key's own read-only description (locked.go, firmware 1.4).
+	// The kind of configuration. The default since 0.9.5 is a locked profile
+	// in the identity key's own read-only description (locked.go, firmware
+	// 1.4.0). Editable writes the same record on a key without DESCR_RO, with
+	// a MAC and optionally a pre-shared key, which `wg-hem peer` can change
+	// (editable.go). Tree writes the older WG:if:/WG:pr: records instead.
 	Editable bool
+	Tree     bool
 }
 
 // Expect is what a run with these parameters will ask the device for, so that
@@ -76,7 +78,12 @@ type Params struct {
 // A new identity key's own keymgmt:use:<kid> cannot be in it, since the KID is
 // the device's answer to keymgmt:gen; that is the second approval.
 func Expect(p Params) []string {
-	if !p.Editable {
+	switch {
+	case p.Editable && p.KID != "":
+		return []string{"keymgmt:use:" + p.KID, "keymgmt:get", "keymgmt:upd", "keymgmt:search"}
+	case p.Editable:
+		return []string{"keymgmt:gen", "keymgmt:upd", "keymgmt:search"}
+	case !p.Tree:
 		// A locked profile is one create; the read-back is a search.
 		return []string{"keymgmt:gen", "keymgmt:search"}
 	}
@@ -120,9 +127,12 @@ func (p Params) Validate() error {
 	if len(p.Peers) == 0 {
 		return session.Fail(session.KindUsage, "at least one peer is required")
 	}
-	if !p.Editable {
+	if !p.Tree {
 		if p.MTU < 0 || p.MTU > 65535 || p.ListenPort < 0 || p.ListenPort > 65535 {
 			return session.Fail(session.KindUsage, "MTU or listen port out of range")
+		}
+		if p.Editable {
+			return p.validateEditable()
 		}
 		return p.validateLocked()
 	}
@@ -199,7 +209,10 @@ func Run(ctx context.Context, client *hem.Client, auth *session.Auth, p Params, 
 	if err := p.Validate(); err != nil {
 		return Result{}, Cleanup{}, err
 	}
-	if !p.Editable {
+	switch {
+	case p.Editable:
+		return runEditable(ctx, client, auth, p, notify)
+	case !p.Tree:
 		return runLocked(ctx, client, auth, p, notify)
 	}
 

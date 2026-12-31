@@ -88,6 +88,9 @@ func peerAdd(args []string) error {
 	if err := refuseLocked(tree); err != nil {
 		return err
 	}
+	if tree.Profile != nil {
+		return peerAddProfile(ctx, client, auth, tree, p, pskBytes, *psk == "generate", *first)
+	}
 
 	for _, existing := range tree.Peers {
 		if string(existing.PubKey[:]) == string(p.PubKey) {
@@ -191,6 +194,9 @@ func peerRemove(args []string) error {
 	if err := refuseLocked(tree); err != nil {
 		return err
 	}
+	if tree.Profile != nil {
+		return peerRemoveProfile(ctx, client, auth, tree, want)
+	}
 
 	idx := -1
 	for i, p := range tree.Peers {
@@ -265,6 +271,9 @@ func peerUpdate(args []string) error {
 	defer auth.Wipe()
 	if err := refuseLocked(tree); err != nil {
 		return err
+	}
+	if tree.Profile != nil {
+		return peerUpdateProfile(ctx, client, auth, tree, p, *psk, pskBytes)
 	}
 
 	idx := -1
@@ -400,7 +409,8 @@ func confirm(prompt, want string) bool {
 
 // refuseLocked stops every peer change on a locked profile. Its description is
 // read-only for the life of the key, which is the point of it: a different
-// set of peers is a different profile, made by provisioning a new identity.
+// set of peers is a different profile, made by provisioning a new identity. An
+// editable profile is changed in peer_profile.go.
 func refuseLocked(tree *config.Tree) error {
 	if !tree.Locked {
 		return nil

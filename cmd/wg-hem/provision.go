@@ -58,7 +58,8 @@ func cmdProvision(args []string) error {
 	kid := fs.String("kid", "", "reuse an existing Curve25519 key instead of creating one")
 	psk := fs.String("psk", "", "'-' reads a base64 pre-shared key from stdin; 'generate' makes one locally")
 	adoptPeers := fs.Bool("adopt", false, "with --editable: reuse a peer already in the device even if its stored settings differ from the flags")
-	editable := fs.Bool("editable", false, "write the editable tree of records (peers changeable with `wg-hem peer`, PSK allowed) instead of a locked profile")
+	editable := fs.Bool("editable", false, "write an editable profile (peers changeable with `wg-hem peer`, PSK allowed) instead of a locked one")
+	tree := fs.Bool("tree", false, "write the older tree of WG:if:/WG:pr: records (firmware 1.3)")
 	mobile := fs.Bool("mobile", false, "authorize with a mobile push instead of the passphrase")
 	insecure := fs.Bool("insecure", false, "still TLS, but the certificate is not validated: expired, self-signed or the wrong name are all accepted")
 	expHours := fs.Int("session", defaultSessionHours, "session length in hours: the passphrase token's lifetime, or with --mobile the period the phone preselects (at most 12)")
@@ -71,10 +72,11 @@ a new identity key whose own description holds the whole configuration, which
 the HEM keeps read-only for the life of the key (firmware 1.4.0 or later). Up to
 three or four peers fit. Changing it later means a new profile - a new key.
 
-With --editable it writes the tree of records instead: an identity key, one
-imported key per peer, the addressing and routing in their descr fields, and a
-MAC over the whole tree, which `+"`wg-hem peer`"+` can change and which takes a
-pre-shared key (--psk). Nothing is written to disk either way.
+With --editable the same profile goes on a key whose description stays
+changeable: it carries a MAC computed inside the HEM, `+"`wg-hem peer`"+` can change
+it without changing the public key, and it takes a pre-shared key (--psk), at
+the cost of room (one peer with a host name and a PSK, two with addresses).
+Nothing is written to disk either way.
 
 On success stdout carries the interface public key in base64 - hand it to
 whoever runs the other end. With -psk generate, a second line "psk=<base64>"
@@ -144,6 +146,7 @@ Flags:
 		PSKGenerated: *psk == "generate",
 		Adopt:        *adoptPeers,
 		Editable:     *editable,
+		Tree:         *tree,
 	}
 	// Validated before the device is reached, so a wrong flag costs nothing and
 	// asks nobody for a passphrase. Run checks again; that is not redundant, it
@@ -184,9 +187,12 @@ Flags:
 		return exitFrom(err)
 	}
 
-	if res.Locked {
+	switch {
+	case res.Locked:
 		fmt.Fprintf(os.Stderr, "Locked profile written and read back (%d peer(s)); the HEM keeps it read-only.\n", res.PeerCount)
-	} else {
+	case *editable:
+		fmt.Fprintf(os.Stderr, "Editable profile written and verified (%d peer(s)).\n", res.PeerCount)
+	default:
 		fmt.Fprintf(os.Stderr, "Configuration written and verified (%d peer(s)).\n", res.PeerCount)
 	}
 	fmt.Fprintln(os.Stderr, "Nothing was written to disk; `wg-hem up` needs only the HEM.")

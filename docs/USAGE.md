@@ -111,10 +111,13 @@ update keys; a different configuration is a new profile with a new key. One HEM
 can hold several profiles; the window lists them. Up to three or four peers fit
 in a profile's 255 bytes. Format: [WG-CONFIG-TLV.md](WG-CONFIG-TLV.md).
 
-The editable form from before 1.0 is still there with `--editable`: the records
-of [ENCEDO-WG-CONFIGFREE-SPEC.md](ENCEDO-WG-CONFIGFREE-SPEC.md) under a MAC
-computed inside the device, whose peers `wg-hem peer` can change and which can
-carry a pre-shared key. Modules provisioned that way keep working.
+`--editable` writes the same profile on a key whose description stays
+changeable: it carries a MAC computed inside the device, `wg-hem peer` changes
+it without changing the public key, and it can carry a pre-shared key. The
+window offers both kinds on its New VPN profile page, which an import fills
+from the file. The older tree of records
+([ENCEDO-WG-CONFIGFREE-SPEC.md](ENCEDO-WG-CONFIGFREE-SPEC.md)) is still read,
+and written with `--tree`.
 
 ### Start from a file you already have
 
@@ -164,7 +167,7 @@ printed public key to whoever runs the other end — the far side sees an ordina
 WireGuard peer. `--label` names the profile (the key's label, which stays
 changeable); the window shows profiles by it.
 
-With `--editable` a pre-shared key comes from the infrastructure over stdin
+With `--editable` (or `--tree`) a pre-shared key comes from the infrastructure over stdin
 (`--psk -`) or is generated locally (`--psk generate`), never from the command
 line, where it would sit in the process list.
 
@@ -186,7 +189,7 @@ sudo wg-hem down
 
 ```bash
 wg-hem verify                     # print the configuration (and re-check the MAC of a tree)
-wg-hem peer add|remove|update     # --editable trees only; re-authenticates the whole tree
+wg-hem peer add|remove|update     # editable profiles (and trees); re-signed inside the HEM
 wg-hem wipe                       # remove every profile and WG:* record (typed confirmation)
 wg-hem wipe --kid <KID>           # remove one locked profile
 wg-hem version                    # the release this binary was built from

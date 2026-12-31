@@ -1,10 +1,10 @@
 package main
 
 import (
+	"github.com/encedo/encedo-wg-hsm/internal/provision"
 	"net/netip"
 	"strings"
 	"testing"
-	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -168,57 +168,82 @@ func fits(t *testing.T, u *ui, what string) {
 	}
 }
 
-// The preview was a monospace block wider than the dialogue, cut off at the
-// right; now it is sentences that wrap. Measured with the longest status line
-// it can show, since that is the row that arrives while somebody is watching.
-func TestImportPreviewFits(t *testing.T) {
+// Importing a file opens New VPN profile filled from it: the summary of what
+// will be written, which has to fit the window like every page.
+func TestImportFillsTheNewProfilePage(t *testing.T) {
 	u := newImportUI(t)
-	p := u.previewImport("a-rather-long-name-for-a-head-office-tunnel.conf", strings.NewReader(demoConf))
-	p.status.SetText("That passphrase was not accepted - check it and try again.")
-	fits(t, u, "the preview")
-}
-
-// Pressing Import with no passphrase used to close the preview and leave a
-// sentence on the main screen, which read as nothing having happened. It has to
-// stay open and say what is missing.
-func TestImportWithoutAPassphraseStaysOpenAndSaysSo(t *testing.T) {
-	u := newImportUI(t)
-	p := u.previewImport("office.conf", strings.NewReader(demoConf))
-
-	test.Tap(p.importBtn)
-
-	if !strings.Contains(p.status.Text, "passphrase") {
-		t.Errorf("the preview says %q, not that the passphrase is missing", p.status.Text)
+	u.render(Event{State: Ready, Profiles: fakeProfiles()})
+	u.previewImport("a-rather-long-name-for-a-head-office-tunnel.conf", strings.NewReader(demoConf))
+	if u.page != pageNew || u.form == nil {
+		t.Fatal("the import did not open the New VPN profile page")
 	}
-	if top := u.win.Canvas().Overlays().Top(); top == nil || !top.Visible() {
-		t.Error("the preview closed")
+	if u.form.name.Text != "a-rather-long-name-for-a-head-office-tunnel" || u.form.addrs.Text == "" || u.form.pub.Text == "" {
+		t.Errorf("not filled from the file: name %q, address %q", u.form.name.Text, u.form.addrs.Text)
+	}
+	if u.form.kind.Selected != kindLocked {
+		t.Errorf("kind %q, want locked by default", u.form.kind.Selected)
+	}
+	u.message, u.msgBad = "That passphrase was not accepted - check it and try again.", true
+	u.setPage(u.newProfilePage())
+	if need := u.win.Content().MinSize(); need.Width > windowWidth || need.Height > windowHeight {
+		t.Errorf("the page needs %.0fx%.0f", need.Width, need.Height)
 	}
 }
 
-// A successful import ends on the key and nothing else: the server already has
-// this peer, and the key is the one thing in its entry that moved.
-func TestImportEndsOnTheNewKeyAlone(t *testing.T) {
+// The page turns into the parameters provisioning writes; the kind chosen is
+// the kind written, and a missing name is said on the page.
+func TestNewProfileParams(t *testing.T) {
 	u := newImportUI(t)
-	p := u.previewImport("office.conf", strings.NewReader(demoConf))
-	p.pass.SetText("secret")
-
-	test.Tap(p.importBtn)
-
-	// The import runs off the drawing goroutine and comes back through fyne.Do;
-	// the test app runs that immediately, but the goroutine has to get there.
-	deadline := time.Now().Add(2 * time.Second)
-	var top fyne.CanvasObject
-	for time.Now().Before(deadline) {
-		if top = u.win.Canvas().Overlays().Top(); top != nil && hasText(top, "Tell the server") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	u.previewImport("office.conf", strings.NewReader(demoConf))
+	p, err := u.form.params()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if top == nil || !hasText(top, "Tell the server") {
-		t.Fatalf("no handoff after a successful import; status says %q", p.status.Text)
+	if p.Editable || p.Label != "office" || len(p.Peers) != 1 || len(p.Addrs) == 0 {
+		t.Errorf("params %+v", p)
 	}
-	if !hasText(top, "0000stand-in-public-key-not-a-real-one0000=") {
-		t.Error("the handoff does not show the new public key")
+	u.form.kind.SetSelected(kindEditable)
+	if p, _ = u.form.params(); !p.Editable {
+		t.Error("editable chosen, not written")
+	}
+	u.form.name.SetText("")
+	u.onSaveProfile()
+	if u.page != pageNew || !u.msgBad || !strings.Contains(u.message, "name") {
+		t.Errorf("page %v, message %q - want the missing name said on the page", u.page, u.message)
+	}
+}
+
+// Added by hand: the same page, empty; a bare address is the one host.
+func TestNewProfileByHand(t *testing.T) {
+	u := newImportUI(t)
+	u.openNewProfile(nil, "")
+	f := u.form
+	f.name.SetText("Lab")
+	f.addrs.SetText("10.42.0.5")
+	f.pub.SetText(peerKeyForTests)
+	f.endpoint.SetText("vpn.example.com:51820")
+	f.allowed.SetText("10.42.0.0/24, 10.43.0.0/24")
+	p, err := f.params()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Addrs[0].String() != "10.42.0.5/32" || len(p.Peers[0].AllowedIPs) != 2 {
+		t.Errorf("params %+v", p)
+	}
+}
+
+// The last step shows the key and nothing else: the server already has this
+// peer, and the key is the one thing in its entry that moved.
+func TestHandoffShowsTheKeyAlone(t *testing.T) {
+	u := newImportUI(t)
+	res, err := u.sess.Import(t.Context(), []byte("secret"), provision.Params{Label: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.showHandoff(res)
+	top := u.win.Canvas().Overlays().Top()
+	if top == nil || !hasText(top, "Tell the server") || !hasText(top, res.PublicKey) {
+		t.Fatal("the handoff does not show the new public key")
 	}
 	for _, gone := range []string{"[Peer]", "AllowedIPs"} {
 		if hasText(top, gone) {
@@ -227,6 +252,9 @@ func TestImportEndsOnTheNewKeyAlone(t *testing.T) {
 	}
 	fits(t, u, "the handoff")
 }
+
+// peerKeyForTests is a Curve25519 public key nothing holds the private half of.
+const peerKeyForTests = "i14L0qgxykUZL7GVV2x/hBXwuvbcXbcv+TIEp60Pk0M="
 
 // hasText says whether any label under o reads s.
 func hasText(o fyne.CanvasObject, s string) bool {

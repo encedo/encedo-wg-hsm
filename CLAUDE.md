@@ -483,8 +483,16 @@ let it end. With no terminal and no phone the session still just ends.
   no peer keys in the device: peers' public keys are in the profile, their KIDs
   computed locally, and the tunnel does their ECDH by public key, not ext_kid.
   `peer` refuses a locked profile; a change is a new profile (new key). No PSK
-  in a locked profile yet (it would need a key that does not exist yet at
-  create); `--editable` for that. The profile magic is 6 bytes because an
+  in a locked profile (it would need a key that does not exist yet at create).
+  **Editable profiles too** (owner, 2026-12-31: "chce wersje edytowalna jak i
+  nie", attestation shows which): `--editable` = same ETSWGC record on an
+  ECDH_RAW key without DESCR_RO, written by update, with PSK_WRAPPED (0x16) and a
+  trailing MAC (0x7F, device HMAC over "ETSWGC-MAC-v1"||pub||record), verified in
+  the device on every load (`config.VerifyProfile`); `peer add/remove/update`
+  rewrite it in place (`cmd/wg-hem/peer_profile.go`, `provision.WriteProfile`),
+  same key. The old tree of records is written only with the hidden `--tree`.
+  The window's New VPN profile page (newprofile.go) does both kinds; an import
+  fills it from the file. The profile magic is 6 bytes because an
   anonymous search needs a prefix of at least 6. `TestHEMLocked` (hemci) runs
   only on firmware 1.4.
 - **Only firmware 1.3 and only identity keys of mode `ECDH_RAW`** (DEV-520;

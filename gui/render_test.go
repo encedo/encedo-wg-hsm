@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/encedo/encedo-wg-hsm/internal/provision"
 	"image"
 	"image/png"
 	"os"
@@ -251,21 +252,12 @@ func TestRenderImport(t *testing.T) {
 	u.render(Event{State: Ready})
 	u.resizeForContent()
 
-	p := u.previewImport("Firmowa-HEM.conf", strings.NewReader(demoConf))
-	writeShot(t, dir, "9-import-preview", 1, u.win.Canvas().Capture())
-	test.Tap(p.importBtn)
-	writeShot(t, dir, "9-import-no-passphrase", 1, u.win.Canvas().Capture())
-
-	p.pass.SetText("secret")
-	test.Tap(p.importBtn)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if top := u.win.Canvas().Overlays().Top(); top != nil && hasText(top, "Tell the server") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	writeShot(t, dir, "10-import-handoff", 1, u.win.Canvas().Capture())
+	u.previewImport("Firmowa-HEM.conf", strings.NewReader(demoConf))
+	writeShot(t, dir, "9-new-profile", 2, u.win.Canvas().Capture())
+	res, _ := u.sess.Import(t.Context(), []byte("secret"), provision.Params{Label: "x"})
+	u.closeNewProfile()
+	u.showHandoff(res)
+	writeShot(t, dir, "10-import-handoff", 2, u.win.Canvas().Capture())
 }
 
 // TestRenderModals draws the approvals and the other modals over the list.

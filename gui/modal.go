@@ -48,6 +48,8 @@ const phoneTimeout = 60 * time.Second
 // errCancelled is an approval somebody closed.
 var errCancelled = errors.New("cancelled")
 
+func isCancelled(err error) bool { return errors.Is(err, errCancelled) }
+
 func (u *ui) modal(icon fyne.Resource, title string, body []fyne.CanvasObject, buttons ...fyne.CanvasObject) *widget.PopUp {
 	space := func(w, h float32) fyne.CanvasObject {
 		r := canvas.NewRectangle(color.Transparent)

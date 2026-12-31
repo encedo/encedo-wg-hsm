@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net"
@@ -11,13 +10,9 @@ import (
 	"strings"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/storage"
-	"fyne.io/fyne/v2/widget"
 
-	"github.com/encedo/encedo-wg-hsm/internal/provision"
 	"github.com/encedo/encedo-wg-hsm/internal/wgconf"
 )
 
@@ -94,141 +89,14 @@ func (u *ui) fyneOpen() {
 	d.Show()
 }
 
-// previewImport reads the file and says what an import would do with it.
-//
-// The parse happens here and not after the passphrase, so a file this client
-// cannot honour is refused while somebody is still choosing files - and the
-// refusal names what it could not carry rather than failing halfway through
-// writing a configuration.
-//
-// It returns the controls it drew, which only the tests use.
-func (u *ui) previewImport(name string, r io.Reader) *importPreview {
+func (u *ui) previewImport(name string, r io.Reader) {
 	conf, err := wgconf.Parse(r)
 	if err != nil {
-		dialog.ShowError(fmt.Errorf("%s cannot be imported as it is.\n\n%w", name, err), u.win)
-		return nil
+		u.message, u.msgBad = fmt.Sprintf("%s cannot be imported as it is: %v", name, err), true
+		u.redraw()
+		return
 	}
-
-	// A peer needs a name, and a .conf file has nowhere to carry one. The file
-	// name is the best guess available and is usually right - people call these
-	// after the place they connect to - so it is offered filled in rather than
-	// asked for blank.
-	label := widget.NewEntry()
-	label.SetText(peerNameFrom(name))
-	label.Validator = validPeerName
-
-	summary := widget.NewLabel(importSummary(conf))
-	summary.Wrapping = fyne.TextWrapWord
-	warning := widget.NewLabel(importWarning(conf))
-	warning.Wrapping = fyne.TextWrapWord
-	warning.Importance = widget.WarningImportance
-
-	// The passphrase is asked for here, not taken from the field on the main
-	// screen. It used to be: pressing Import with that field empty closed this
-	// dialogue and put a sentence on the main screen, which read as nothing
-	// having happened at all - and whether it had was exactly the question.
-	pass := widget.NewPasswordEntry()
-	pass.SetPlaceHolder("HEM passphrase")
-	if u.phone {
-		pass.SetPlaceHolder("or leave empty for the phone")
-	}
-
-	// Progress and failure are said in the dialogue that caused them, which
-	// stays open until the module has answered.
-	// Hidden until it has something to say, so the row it takes goes to the
-	// summary instead.
-	status := widget.NewLabel("")
-	status.Wrapping = fyne.TextWrapWord
-	status.Hide()
-
-	body := container.NewBorder(
-		nil,
-		container.NewVBox(
-			container.New(layout.NewFormLayout(),
-				widget.NewLabel("call this peer"), label,
-				widget.NewLabel("passphrase"), pass),
-			status),
-		nil, nil,
-		container.NewVScroll(container.NewVBox(summary, warning)),
-	)
-
-	d := dialog.NewCustomWithoutButtons("Import a tunnel", body, u.win)
-	cancel := widget.NewButton("Cancel", d.Hide)
-	importBtn := widget.NewButton("Import", nil)
-	importBtn.Importance = widget.HighImportance
-
-	say := func(text string, importance widget.Importance) {
-		status.Importance = importance
-		status.SetText(text)
-		status.Show()
-	}
-	busy := func(on bool) {
-		for _, w := range []fyne.Disableable{label, pass, importBtn, cancel} {
-			if on {
-				w.Disable()
-			} else {
-				w.Enable()
-			}
-		}
-	}
-
-	importBtn.OnTapped = func() {
-		if err := validPeerName(label.Text); err != nil {
-			say(err.Error(), widget.DangerImportance)
-			return
-		}
-		if pass.Text == "" && !u.phone {
-			say("Type the module passphrase - importing writes to it.", widget.WarningImportance)
-			u.win.Canvas().Focus(pass)
-			return
-		}
-		params, err := provision.FromConf(conf, strings.TrimSpace(label.Text))
-		if err != nil {
-			say(humanError(err), widget.DangerImportance)
-			return
-		}
-		secret := []byte(pass.Text)
-		pass.SetText("")
-
-		// Cancel goes too. The write cannot be taken back once it has started,
-		// and a dialogue dismissed halfway would leave somebody with a new key
-		// in the module and nobody told what to send the server.
-		busy(true)
-		if len(secret) == 0 {
-			say("Approve on your phone.", widget.MediumImportance)
-		} else {
-			say("Importing - this takes a few seconds while the module works.", widget.MediumImportance)
-		}
-
-		// Off this goroutine for the same reason connecting is: deriving the key
-		// from the passphrase is 600,000 rounds of PBKDF2, and doing that here
-		// freezes the window hard enough that the desktop offers to kill it.
-		go func() {
-			res, err := u.sess.Import(context.Background(), secret, params)
-			fyne.Do(func() {
-				busy(false)
-				if err != nil {
-					say(humanError(err), widget.DangerImportance)
-					return
-				}
-				d.Hide()
-				u.showHandoff(res)
-			})
-		}()
-	}
-	pass.OnSubmitted = func(string) { importBtn.OnTapped() }
-
-	d.SetButtons([]fyne.CanvasObject{cancel, importBtn})
-	d.Resize(fyne.NewSize(windowWidth-dialogInset, windowHeight-60*uiScale))
-	d.Show()
-	return &importPreview{pass: pass, status: status, importBtn: importBtn}
-}
-
-// importPreview is what previewImport drew, so a test can press its buttons.
-type importPreview struct {
-	pass      *widget.Entry
-	status    *widget.Label
-	importBtn *widget.Button
+	u.openNewProfile(conf, name)
 }
 
 // importSummary is the middle screen: where the tunnel goes and what it
@@ -306,46 +174,6 @@ func routesSentence(allowed []netip.Prefix) string {
 	default:
 		return fmt.Sprintf("Only %s and %d more networks go through the tunnel.", nets[0], len(nets)-1)
 	}
-}
-
-// showHandoff is the last screen: the one line the server has to change, and a
-// button that copies it.
-//
-// Only the public key. It used to be the whole [Peer] block, but an import
-// replaces a tunnel the server already has: the address, the routes and the
-// endpoint are the ones it was configured with, and the key is the one thing
-// that moved. A block invited somebody to paste an entry beside the old one,
-// which leaves two peers claiming the same address.
-//
-// The copy button is the reason this screen exists rather than a sentence
-// saying "run wg-hem status". Retyping a public key is the one step in the
-// whole flow where a mistake passes unnoticed - the tunnel simply never
-// completes a handshake, and nothing anywhere says why.
-func (u *ui) showHandoff(res provision.Result) {
-	key := res.Server.PublicKey
-
-	head := widget.NewLabel("Imported. On the server, this peer's PublicKey changes to:")
-	head.Wrapping = fyne.TextWrapWord
-
-	text := widget.NewLabel(key)
-	text.Selectable = true
-
-	copied := widget.NewLabel("")
-	copyBtn := widget.NewButton("Copy", func() {
-		u.win.Clipboard().SetContent(key)
-		copied.SetText("Copied.")
-	})
-
-	tail := widget.NewLabel("Nothing else in its entry changes. The tunnel connects once the server has the new key.")
-	tail.Wrapping = fyne.TextWrapWord
-
-	body := container.NewVBox(head, text,
-		container.NewBorder(nil, nil, nil, copyBtn, copied),
-		tail)
-
-	d := dialog.NewCustom("Tell the server", "Done", body, u.win)
-	d.Resize(fyne.NewSize(windowWidth-dialogInset, windowHeight-60*uiScale))
-	d.Show()
 }
 
 // peerNameFrom turns a file name into a peer name, since the file has nowhere

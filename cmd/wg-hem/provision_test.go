@@ -410,7 +410,7 @@ func TestProvisionWritesAnAuthenticatedTree(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	out, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-address", "10.0.0.7/32",
 		"-dns", "10.0.0.1",
 		"-mtu", "1380",
@@ -548,7 +548,7 @@ func TestProvisionWrapsThePSKUnderSelfECDH(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	out, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-address", "10.0.0.7/32",
 		"-psk", "generate",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=0.0.0.0/0",
@@ -638,7 +638,7 @@ func TestProvisionValidatesBeforeTouchingTheDevice(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable"}, tc.args...)
+			args := append([]string{"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree"}, tc.args...)
 			_, err := runProvision(t, args...)
 			if err == nil {
 				t.Fatal("expected rejection")
@@ -676,7 +676,7 @@ func TestProvisionRemovesTheIdentityKeyItCouldNotFinish(t *testing.T) {
 	f.refuseImport = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
 	if err == nil {
@@ -696,7 +696,7 @@ func TestProvisionCreatesAnECDHRawKey(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	if _, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24"); err != nil {
 		t.Fatalf("provision: %v", err)
@@ -716,7 +716,7 @@ func TestProvisionRefusesFirmwareWithoutECDHRaw(t *testing.T) {
 	f.oldFW = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
 	if !errors.Is(err, policy.ErrNoRawMode) {
@@ -740,7 +740,7 @@ func TestProvisionRefusesAReusedKeyWithoutECDHRaw(t *testing.T) {
 	f, srv := newFakeHEM(t)
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-kid", f.ifKID,
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
@@ -764,7 +764,7 @@ func TestProvisionLeavesAReusedIdentityKeyAlone(t *testing.T) {
 	f.ifRaw = true
 
 	_, err := runProvision(t,
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-editable",
+		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-tree",
 		"-kid", f.ifKID,
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")
@@ -896,5 +896,83 @@ func TestPeerRefusesALockedProfile(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.updates) != 0 {
 		t.Errorf("%d updates", len(f.updates))
+	}
+}
+
+// An editable profile: a key of mode ECDH_RAW without DESCR_RO, the profile
+// written by update with a MAC the device computed and a wrapped PSK; verify
+// reads it as editable, and peer add, update and remove rewrite it in place -
+// the same key, so the servers keep their public key.
+func TestEditableProfileLifecycle(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	dev := []string{"-hem", srv.URL, "-broker", srv.URL, "-insecure"}
+	out, err := runProvision(t, append(dev, "-editable", "-psk", "generate",
+		"-address", "10.0.0.7/32",
+		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")...)
+	if err != nil {
+		t.Fatalf("provision --editable: %v", err)
+	}
+	if !strings.Contains(out, "psk=") {
+		t.Error("a generated PSK is not shown")
+	}
+	f.mu.Lock()
+	if len(f.modes) != 1 || f.modes[0] != "ECDH_RAW" || f.ifRO {
+		t.Errorf("create modes %q, read-only %v - want one ECDH_RAW key, not read-only", f.modes, f.ifRO)
+	}
+	stored := f.stored[f.ifKID]
+	f.mu.Unlock()
+	p, err := profile.Decode(stored)
+	if err != nil || !p.HasMAC || len(p.Peers[0].PSKWrapped) != profile.PSKWrappedLen {
+		t.Fatalf("stored profile %+v, %v - want a MAC and a wrapped PSK", p, err)
+	}
+
+	vout, err := runVerify(t, dev...)
+	if err != nil || !strings.Contains(vout, "interface.locked false") || !strings.Contains(vout, "peer.0.psk true") {
+		t.Fatalf("verify: %v\n%s", err, vout)
+	}
+
+	if _, err := runCmd(t, cmdPeer, "", append([]string{"add"}, append(dev, "-peer",
+		"pubkey="+peerKeyB+",endpoint=198.51.100.7:51820,allowed-ips=10.1.0.0/24")...)...); err != nil {
+		t.Fatalf("peer add: %v", err)
+	}
+	if _, err := runCmd(t, cmdPeer, "", append([]string{"update"}, append(dev, "-peer",
+		"pubkey="+peerKeyB+",endpoint=198.51.100.9:51820,allowed-ips=10.1.0.0/24")...)...); err != nil {
+		t.Fatalf("peer update: %v", err)
+	}
+	vout, err = runVerify(t, dev...)
+	if err != nil || !strings.Contains(vout, "peer.1.endpoint 198.51.100.9:51820") || !strings.Contains(vout, "peer.0.psk true") {
+		t.Fatalf("verify after add and update: %v\n%s", err, vout)
+	}
+	if _, err := runCmd(t, cmdPeer, "", append([]string{"remove"}, append(dev, "-pubkey", peerKeyA)...)...); err != nil {
+		t.Fatalf("peer remove: %v", err)
+	}
+	vout, _ = runVerify(t, dev...)
+	if strings.Contains(vout, "peer.1.") || !strings.Contains(vout, "peer.0.endpoint 198.51.100.9:51820") {
+		t.Errorf("after remove:\n%s", vout)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.modes) != 1 || len(f.imported) != 0 || len(f.deleted) != 0 {
+		t.Errorf("%d creates, %d imports, deleted %v - editing must keep the key and import nothing",
+			len(f.modes), len(f.imported), f.deleted)
+	}
+}
+
+// A profile rewritten without the device's MAC - by somebody with
+// keymgmt:upd alone - is refused.
+func TestEditableProfileRefusesATamperedRecord(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	dev := []string{"-hem", srv.URL, "-broker", srv.URL, "-insecure"}
+	if _, err := runProvision(t, append(dev, "-editable", "-address", "10.0.0.7/32",
+		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24")...); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	p, _ := profile.Decode(f.stored[f.ifKID])
+	p.Peers[0].Endpoint.Port = 4444 // elsewhere, under the old MAC
+	f.stored[f.ifKID], _ = p.Encode()
+	f.mu.Unlock()
+	if _, err := runVerify(t, dev...); err == nil || !strings.Contains(err.Error(), "authentication") {
+		t.Fatalf("a tampered profile verified: %v", err)
 	}
 }

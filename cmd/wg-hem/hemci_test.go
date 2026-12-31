@@ -74,7 +74,7 @@ func TestHEM(t *testing.T) {
 	// A previous run that died half way leaves records behind.
 	step("wipe before", cmdWipe, "--yes")
 
-	pub := strings.TrimSpace(step("provision", cmdProvision, "--editable",
+	pub := strings.TrimSpace(step("provision", cmdProvision, "--tree",
 		"--address", "192.168.77.2/32",
 		"--peer", "pubkey="+ciPeerA+",endpoint=192.0.2.1:51820,allowed-ips=192.168.77.0/24,label=ci-a"))
 	if raw, err := base64.StdEncoding.DecodeString(pub); err != nil || len(raw) != 32 {
@@ -282,4 +282,98 @@ func TestHEMLocked(t *testing.T) {
 	if left, err := c.SearchKeysAll(ctx, "", []byte(profile.Magic), hem.SearchOpts{}); err != nil || len(left) != 0 {
 		t.Errorf("after wipe --kid: %d profiles left, %v", len(left), err)
 	}
+}
+
+// An editable profile against the device: the MAC and the wrapped PSK are
+// computed by the device, peer add rewrites the profile in place, the PSK
+// comes back out, and a record changed behind the MAC is refused. Before
+// firmware 1.4 (a 128-byte descr) only what fits runs: one peer, no PSK - the
+// device's MAC and the refusal of a changed record are still the device's.
+func TestHEMEditable(t *testing.T) {
+	url, pass := os.Getenv("WG_HEM_URL"), os.Getenv("HEM_CI_PASSPHRASE")
+	if url == "" || pass == "" {
+		t.Skip("WG_HEM_URL and HEM_CI_PASSPHRASE are not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	old := readPassphrase
+	readPassphrase = func() ([]byte, error) { return []byte(pass), nil }
+	t.Cleanup(func() { readPassphrase = old })
+	step := func(name string, fn func([]string) error, args ...string) string {
+		t.Helper()
+		out, err := capture(fn, args)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		return out
+	}
+
+	c := hem.NewClient(url, hem.Config{})
+	defer c.ClearKeys()
+	full, fwv := firmwareAtLeast(t, ctx, c, 1, 4)
+	if !full {
+		t.Logf("firmware %s: one peer, no PSK, no peer add (128-byte descr)", fwv)
+	}
+
+	step("wipe before", cmdWipe, "--yes")
+	args := []string{"--editable", "--label", "ci editable", "--address", "192.168.79.2/32",
+		"--peer", "pubkey=" + ciPeerA + ",endpoint=192.0.2.1:51820,allowed-ips=192.168.79.0/24"}
+	if full {
+		args = append(args, "--psk", "generate")
+	}
+	step("provision", cmdProvision, args...)
+	out := step("verify", cmdVerify)
+	want := []string{"interface.locked false", "peer.0.psk " + strconv.FormatBool(full)}
+	for _, l := range want {
+		if !strings.Contains(out, l+"\n") {
+			t.Errorf("verify does not show %q:\n%s", l, out)
+		}
+	}
+	if full {
+		step("peer add", cmdPeer, "add",
+			"--peer", "pubkey="+ciPeerB+",endpoint=198.51.100.7:51820,allowed-ips=192.168.79.0/24,keepalive=25")
+		out = step("verify after add", cmdVerify)
+		if !strings.Contains(out, "peer.1.keepalive 25\n") {
+			t.Errorf("the added peer is not there:\n%s", out)
+		}
+	}
+
+	tok := func(ctx context.Context, scope string) (string, error) {
+		return c.AuthPassword(ctx, []byte(pass), scope, 300)
+	}
+	tree, err := config.Load(ctx, c, tok, nil)
+	if err != nil {
+		t.Fatalf("loading the profile: %v", err)
+	}
+	if tree.Locked || tree.Profile == nil {
+		t.Fatalf("loaded locked=%v profile=%v", tree.Locked, tree.Profile != nil)
+	}
+	if full {
+		useTok, err := tok(ctx, "keymgmt:use:"+tree.IfKID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if psk, err := tree.UnwrapPSK(ctx, c, useTok, tree.Peers[0]); err != nil || len(psk) != config.PSKLen {
+			t.Fatalf("unwrapping the pre-shared key: %d bytes, %v", len(psk), err)
+		}
+	}
+
+	// Changed behind the MAC: the device keeps the bytes, this client refuses them.
+	p, err := profile.Decode(tree.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Peers[0].Endpoint.Port = 4444
+	moved, _ := p.Encode()
+	updTok, err := tok(ctx, "keymgmt:upd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UpdateKey(ctx, updTok, tree.IfKID, tree.IfLabel, moved); err != nil {
+		t.Fatalf("writing the tampered profile: %v", err)
+	}
+	if out, err := capture(cmdVerify, nil); err == nil {
+		t.Errorf("a profile changed behind its MAC verified:\n%s", out)
+	}
+	step("wipe", cmdWipe, "--yes")
 }

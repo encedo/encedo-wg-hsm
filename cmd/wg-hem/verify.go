@@ -12,6 +12,7 @@ import (
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
 	"github.com/encedo/encedo-wg-hsm/internal/mac"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
 )
 
@@ -45,9 +46,12 @@ Flags:
 	}
 	defer auth.Wipe()
 
-	if tree.Locked {
+	switch {
+	case tree.Locked:
 		fmt.Fprintln(os.Stderr, "Profile verified: it is in the identity key's own description, which the HEM keeps read-only.")
-	} else {
+	case tree.Profile != nil:
+		fmt.Fprintln(os.Stderr, "Profile verified: an editable profile whose MAC the HEM checked.")
+	default:
 		fmt.Fprintln(os.Stderr, "Configuration verified: the stored records are the ones that were provisioned.")
 	}
 	dumpTree(tree)
@@ -112,9 +116,15 @@ func dumpTree(t *config.Tree) {
 	if t.Iface.ListenPort != 0 {
 		fmt.Printf("interface.listen-port %d\n", t.Iface.ListenPort)
 	}
-	if t.Locked {
+	switch {
+	case t.Locked:
 		fmt.Printf("interface.locked true\n")
-	} else {
+	case t.Profile != nil:
+		fmt.Printf("interface.locked false\n")
+		if p, err := profile.Decode(t.Profile); err == nil {
+			fmt.Printf("interface.mac %x\n", p.MAC)
+		}
+	default:
 		fmt.Printf("interface.mac %x\n", t.Iface.MAC)
 	}
 

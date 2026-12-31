@@ -67,11 +67,12 @@ type Tree struct {
 	// Peers are in PEER_REF order, which is the failover priority.
 	Peers []Peer
 
-	// Locked is a profile in the identity key's own read-only descr
-	// (locked.go) rather than a tree of records: there is no MAC and no peer
-	// key in the device, IfRaw and each Peer.Raw are zero, and nothing about
-	// it can be changed - a new profile is a new identity. Profile holds the
-	// record as the device returned it.
+	// Profile holds a profile record (locked.go) as the device returned it,
+	// nil for a tree of records. A profile imports no peer keys, and IfRaw
+	// and each Peer.Raw are zero. Locked is a profile whose descr the device
+	// keeps read-only (DESCR_RO): nothing about it can be changed, a new
+	// profile is a new identity. Without it the profile is editable and
+	// carries a MAC.
 	Locked  bool
 	Profile []byte
 }
@@ -99,7 +100,7 @@ func Load(ctx context.Context, c *hem.Client, tok TokenFunc, choose ChooseFunc) 
 // on, which is why the choosing lives entirely above it.
 func loadFrom(ctx context.Context, c *hem.Client, tok TokenFunc, entry hem.KeyEntry, ring keyring) (*Tree, error) {
 	if profile.IsProfile(entry.Descr) {
-		return loadProfile(ctx, tok, entry, ring)
+		return loadProfile(ctx, c, tok, entry, ring)
 	}
 	t := &Tree{IfKID: entry.KID, IfLabel: entry.Label}
 

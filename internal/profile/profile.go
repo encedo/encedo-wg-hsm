@@ -17,6 +17,13 @@
 //     wg-quick extras (scripts, FwMark, Table, SaveConfig, search domains) are
 //     nothing the tunnel here would carry out. They are refused by name rather
 //     than skipped: a profile is either applied whole or not at all.
+//   - Two tags of the config-free records come back for an editable profile
+//     (a key without DESCR_RO, whose descr can be rewritten): PSK_WRAPPED in a
+//     peer section, the pre-shared key wrapped inside the device under the
+//     identity's self-ECDH, and MAC as the last TLV, an HMAC computed inside
+//     the device over MACMessage. A locked profile needs neither - the device
+//     itself refuses every change to its descr - and cannot carry a wrapped
+//     key, which needs the identity key to exist before the descr is written.
 //
 // The record is at most MaxSize bytes, with no terminator and no padding: the
 // device stores the exact length. The parser is strict for the reason the
@@ -62,9 +69,21 @@ const (
 	tagAIP4         = 0x13
 	tagAIP6         = 0x14
 	tagKeepalive    = 0x15
+	tagPSKWrapped   = 0x16
 
 	tagPeer = 0x30
+	tagMAC  = 0x7F
 )
+
+// MACLen is the HMAC-SHA2-256 an editable profile carries; PSKWrappedLen a
+// 32-byte pre-shared key under AES key wrap.
+const (
+	MACLen        = 32
+	PSKWrappedLen = 40
+)
+
+// MACDomain separates a profile's MAC from every other use of the key.
+const MACDomain = "ETSWGC-MAC-v1"
 
 // refused names the tags of the format this client will not take from a
 // module, so the error says what was found instead of "unknown tag".
@@ -78,10 +97,8 @@ var refused = map[byte]string{
 	0x0D: "POST_UP",
 	0x0E: "PRE_DOWN",
 	0x0F: "POST_DOWN",
-	0x16: "PSK_WRAPPED (a config-free record tag)",
 	0x17: "PSK (a pre-shared key in the clear)",
 	0x20: "SAVE_CONFIG",
-	0x7F: "MAC (a config-free record tag)",
 }
 
 // MaxHostname is the longest endpoint host name: what DNS allows.
@@ -94,6 +111,11 @@ type Profile struct {
 	DNS        []netip.Addr
 	ListenPort uint16 // 0 = absent
 	Peers      []Peer // at least one; the order is the failover priority
+
+	// MAC is the trailing HMAC of an editable profile; HasMAC whether the
+	// record carries one.
+	MAC    [MACLen]byte
+	HasMAC bool
 }
 
 // Peer is one peer section.
@@ -102,6 +124,7 @@ type Peer struct {
 	Endpoint   descr.Endpoint // required: this client dials the peer
 	AllowedIPs []netip.Prefix // at least one
 	Keepalive  uint16         // seconds; 0 = disabled
+	PSKWrapped []byte         // PSKWrappedLen bytes, or nil
 }
 
 // Label is how a peer is named where a person chooses between peers. A
@@ -209,6 +232,9 @@ func (p Profile) Encode() ([]byte, error) {
 			return nil, fmt.Errorf("profile: peer %d: %w", i+1, err)
 		}
 	}
+	if p.HasMAC {
+		w.tlv(tagMAC, p.MAC[:])
+	}
 	if w.err != nil {
 		return nil, w.err
 	}
@@ -251,7 +277,29 @@ func (p Peer) encode(w *writer) error {
 	default:
 		w.tlv(tagKeepalive, be16(p.Keepalive))
 	}
+	if p.PSKWrapped != nil {
+		if len(p.PSKWrapped) != PSKWrappedLen {
+			return fmt.Errorf("wrapped PSK is %d bytes, want %d", len(p.PSKWrapped), PSKWrappedLen)
+		}
+		w.tlv(tagPSKWrapped, p.PSKWrapped)
+	}
 	return nil
+}
+
+// Unsigned is the record without its trailing MAC: what the MAC covers.
+func Unsigned(b []byte) []byte {
+	if n := len(b) - 2 - MACLen; n >= headerLen && b[n] == tagMAC && b[n+1] == MACLen {
+		return b[:n]
+	}
+	return b
+}
+
+// MACMessage is what an editable profile's MAC is computed over: the domain,
+// the identity's public key - so a record cannot be moved to another key -
+// and the record up to its MAC.
+func MACMessage(identityPub [32]byte, unsigned []byte) []byte {
+	msg := append([]byte(MACDomain), identityPub[:]...)
+	return append(msg, unsigned...)
 }
 
 // checkHost accepts a DNS name: letters, digits, '-' and '.', no empty label,
@@ -322,6 +370,18 @@ func Decode(b []byte) (Profile, error) {
 		v := rest[2 : 2+n]
 		rest = rest[2+n:]
 
+		if tag == tagMAC {
+			// The trailer: the last TLV, closing the last peer.
+			if len(rest) != 0 {
+				return Profile{}, errors.New("profile: MAC is not the last TLV")
+			}
+			if n != MACLen {
+				return Profile{}, fmt.Errorf("profile: MAC is %d bytes, want %d", n, MACLen)
+			}
+			copy(p.MAC[:], v)
+			p.HasMAC = true
+			break
+		}
 		if name, bad := refused[tag]; bad {
 			return Profile{}, fmt.Errorf("profile: tag 0x%02X %s is not accepted from a module", tag, name)
 		}
@@ -508,6 +568,14 @@ func (p *Peer) field(tag byte, v []byte, once map[byte]bool) error {
 			return err
 		}
 		p.AllowedIPs = append(p.AllowedIPs, pr)
+	case tagPSKWrapped:
+		if err := single(once, tag, "PSK_WRAPPED"); err != nil {
+			return err
+		}
+		if err := length(v, PSKWrappedLen, "PSK_WRAPPED"); err != nil {
+			return err
+		}
+		p.PSKWrapped = append([]byte(nil), v...)
 	case tagKeepalive:
 		if err := single(once, tag, "keepalive"); err != nil {
 			return err

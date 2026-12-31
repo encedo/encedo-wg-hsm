@@ -194,3 +194,48 @@ func TestIsProfile(t *testing.T) {
 		t.Error("an interface record taken for a profile")
 	}
 }
+
+// An editable profile: a wrapped PSK in a peer section and the MAC last; the
+// MAC covers everything before it, and the identity's key.
+func TestEditableProfile(t *testing.T) {
+	p := typical()
+	p.Peers[0].PSKWrapped = bytes.Repeat([]byte{0xAB}, PSKWrappedLen)
+	unsigned, err := p.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.HasMAC = true
+	p.MAC = [MACLen]byte{1, 2, 3}
+	signed, err := p.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(Unsigned(signed), unsigned) {
+		t.Error("Unsigned does not give back the record before its MAC")
+	}
+	if !bytes.Equal(Unsigned(unsigned), unsigned) {
+		t.Error("Unsigned changed a record without a MAC")
+	}
+	got, err := Decode(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, p) {
+		t.Errorf("round trip\n got %+v\nwant %+v", got, p)
+	}
+	pub := key(9)
+	msg := MACMessage(pub, unsigned)
+	if !bytes.HasPrefix(msg, []byte(MACDomain)) || !bytes.HasSuffix(msg, unsigned) ||
+		!bytes.Equal(msg[len(MACDomain):len(MACDomain)+32], pub[:]) {
+		t.Error("MACMessage is not domain || public key || record")
+	}
+
+	notLast := append(append([]byte(nil), signed...), 0x13, 5, 10, 0, 0, 0, 8)
+	if _, err := Decode(notLast); err == nil {
+		t.Error("a MAC followed by more TLVs decoded")
+	}
+	shortPSK := append(append([]byte(nil), unsigned...), 0x16, 2, 1, 2)
+	if _, err := Decode(shortPSK); err == nil {
+		t.Error("a 2-byte PSK_WRAPPED decoded")
+	}
+}
