@@ -8,22 +8,23 @@ import (
 
 	hem "github.com/encedo/hem-sdk-go"
 
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
-// ifRecord builds a valid interface record with one address, so a test can tell
-// what describe managed to read out of it.
+// ifRecord builds a valid profile with one address, so a test can tell what
+// describe managed to read out of it.
 func ifRecord(t *testing.T, addr string) []byte {
 	t.Helper()
-	iface := descr.Interface{
-		Addrs:    []netip.Prefix{netip.MustParsePrefix(addr)},
-		PeerRefs: []descr.PeerRef{{1, 2, 3, 4}},
-	}
-	raw, err := iface.Encode()
+	var peer profile.Peer
+	peer.PubKey[0] = 1
+	peer.Endpoint = profile.Endpoint{IP: netip.MustParseAddr("203.0.113.1"), Port: 51820}
+	peer.AllowedIPs = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
+	p := profile.Profile{Addrs: []netip.Prefix{netip.MustParsePrefix(addr)}, Peers: []profile.Peer{peer}}
+	raw, err := p.Encode()
 	if err != nil {
-		t.Fatalf("encoding an interface record: %v", err)
+		t.Fatalf("encoding a profile: %v", err)
 	}
-	return raw[:]
+	return raw
 }
 
 func TestPickWithNoRecordsSaysWhatToRun(t *testing.T) {

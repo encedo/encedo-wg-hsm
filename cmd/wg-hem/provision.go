@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
 	"github.com/encedo/encedo-wg-hsm/internal/handoff"
 	"github.com/encedo/encedo-wg-hsm/internal/provision"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
@@ -55,11 +54,9 @@ func cmdProvision(args []string) error {
 	hemURL := fs.String("hem", "", "HEM base URL (default "+defaultHEM+", or $WG_HEM_URL)")
 	broker := fs.String("broker", "", "notification broker URL (default is the SDK's)")
 	label := fs.String("label", "wg-hem identity", "label for the identity key in the HEM")
-	kid := fs.String("kid", "", "reuse an existing Curve25519 key instead of creating one")
+	kid := fs.String("kid", "", "with --editable: reuse an existing Curve25519 key of mode ECDH_RAW instead of creating one")
 	psk := fs.String("psk", "", "'-' reads a base64 pre-shared key from stdin; 'generate' makes one locally")
-	adoptPeers := fs.Bool("adopt", false, "with --editable: reuse a peer already in the device even if its stored settings differ from the flags")
 	editable := fs.Bool("editable", false, "write an editable profile (peers changeable with `wg-hem peer`, PSK allowed) instead of a locked one")
-	tree := fs.Bool("tree", false, "write the older tree of WG:if:/WG:pr: records (firmware 1.3)")
 	mobile := fs.Bool("mobile", false, "authorize with a mobile push instead of the passphrase")
 	insecure := fs.Bool("insecure", false, "still TLS, but the certificate is not validated: expired, self-signed or the wrong name are all accepted")
 	expHours := fs.Int("session", defaultSessionHours, "session length in hours: the passphrase token's lifetime, or with --mobile the period the phone preselects (at most 12)")
@@ -144,9 +141,7 @@ Flags:
 		KID:          *kid,
 		PSK:          pskBytes,
 		PSKGenerated: *psk == "generate",
-		Adopt:        *adoptPeers,
 		Editable:     *editable,
-		Tree:         *tree,
 	}
 	// Validated before the device is reached, so a wrong flag costs nothing and
 	// asks nobody for a passphrase. Run checks again; that is not redundant, it
@@ -187,13 +182,10 @@ Flags:
 		return exitFrom(err)
 	}
 
-	switch {
-	case res.Locked:
+	if res.Locked {
 		fmt.Fprintf(os.Stderr, "Locked profile written and read back (%d peer(s)); the HEM keeps it read-only.\n", res.PeerCount)
-	case *editable:
+	} else {
 		fmt.Fprintf(os.Stderr, "Editable profile written and verified (%d peer(s)).\n", res.PeerCount)
-	default:
-		fmt.Fprintf(os.Stderr, "Configuration written and verified (%d peer(s)).\n", res.PeerCount)
 	}
 	fmt.Fprintln(os.Stderr, "Nothing was written to disk; `wg-hem up` needs only the HEM.")
 
@@ -221,24 +213,17 @@ func reportCleanup(c provision.Cleanup, url string) {
 	case c.RemovalErr != nil:
 		fmt.Fprintf(os.Stderr, "Provisioning did not finish, and the identity key it created (%s)\n"+
 			"could not be removed: %v\n"+
-			"It carries no %s record, so `wg-hem wipe` cannot find it; delete it by key id.\n",
-			c.IdentityKID, c.RemovalErr, descr.MagicInterface)
+			"It carries no profile, so `wg-hem wipe` cannot find it; delete it by key id.\n",
+			c.IdentityKID, c.RemovalErr)
 	case c.IdentityRemoved:
 		fmt.Fprintf(os.Stderr, "Provisioning did not finish; the identity key it created (%s) was removed.\n", c.IdentityKID)
 	default:
 		fmt.Fprintln(os.Stderr, "Provisioning did not finish.")
 	}
 
-	// Peers are named only when some were actually imported: suggesting a wipe
-	// for peers that were never written sends the caller looking for something
-	// that is not there.
-	if c.ImportedPeers > 0 {
-		fmt.Fprintf(os.Stderr, "%d peer key(s) were imported before it failed; clear them with:\n", c.ImportedPeers)
-		fmt.Fprintf(os.Stderr, "  wg-hem wipe --peers-only --hem %s\n", url)
-	}
 	if !c.IdentityRemoved && c.IdentityKID != "" {
 		fmt.Fprintln(os.Stderr, "Re-run reusing the identity key with:")
-		fmt.Fprintf(os.Stderr, "  wg-hem provision --kid %s ...\n", c.IdentityKID)
+		fmt.Fprintf(os.Stderr, "  wg-hem provision --editable --kid %s --hem %s ...\n", c.IdentityKID, url)
 	}
 }
 

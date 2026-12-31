@@ -7,6 +7,11 @@ Decision (2026-11-10): **R ships now**, on firmware 1.3.x. **N1 is the next
 iteration**, with firmware 1.4.x. K, W and N2 stay on the table and are not
 scheduled.
 
+Update (2026-12-31): the "v2 records" and "v3 interface record" below are the
+tree of records, removed in 0.9.6. The configuration is now one VPN profile in
+the identity key's `descr` (`WG-CONFIG-TLV.md`); K or W would need a new
+profile version instead of a v3 record.
+
 Update (2026-12-11): **N1 replaced R.** Firmware 1.3 has it as key mode
 `ECDH_RAW` (DEV-520) rather than `NOISE`. Encedo WG now uses
 only identity keys of that mode; R (the device policy) is no longer supported.

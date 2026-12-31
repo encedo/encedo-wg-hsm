@@ -65,8 +65,8 @@ func awaitHandshake(ifname string, ending <-chan struct{}) (handshook bool) {
 // (section 6.4 v2). It is what a component with nobody in front of it passes as
 // SelectNext.
 //
-// The stored order *is* the priority - section 3.1 says so of PEER_REF, and it is
-// covered by the configuration MAC - so there is nothing to decide here beyond
+// The stored order *is* the priority - the order of the profile's peers, as
+// provisioned - so there is nothing to decide here beyond
 // keeping track of what has already been tried. The interactive prompt exists
 // because a terminal had a human in front of it, not because failover needs one.
 //

@@ -6,8 +6,7 @@ import (
 
 	hem "github.com/encedo/hem-sdk-go"
 
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
-	"github.com/encedo/encedo-wg-hsm/internal/mac"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
 // A key identifier is a hash of the key it names - `KID = SHA-1(pubkey)[0:16]`,
@@ -19,10 +18,9 @@ import (
 // key is checked against the identifier it claims, and producing a different key
 // with the same identifier is a second-preimage attack on SHA-1.
 //
-// So the privileged component reads the *identifiers* itself - freshly, because
-// the MAC authenticates a tree without saying which version of it is current,
-// and an old tree replayed would verify perfectly well - and takes the keys from
-// whoever already has them.
+// So the privileged component reads the profile itself - freshly, because an
+// editable profile's MAC says nothing about which version of it is current -
+// and takes the identity's public key from whoever already has it.
 
 // keyring resolves a key identifier to the public key it names.
 type keyring func(ctx context.Context, kid string) ([]byte, error)
@@ -65,17 +63,17 @@ func fromSupplied(keys map[string][]byte) keyring {
 // catches an appliance that derives identifiers differently from this client -
 // which would otherwise surface as a MAC failure with no explanation - and on
 // the supplied path it is what makes supplying them safe at all.
-func resolve(ctx context.Context, ring keyring, kid string) ([mac.PubKeyLen]byte, error) {
-	var out [mac.PubKeyLen]byte
+func resolve(ctx context.Context, ring keyring, kid string) ([profile.PubKeyLen]byte, error) {
+	var out [profile.PubKeyLen]byte
 
 	raw, err := ring(ctx, kid)
 	if err != nil {
 		return out, err
 	}
-	if len(raw) != mac.PubKeyLen {
-		return out, fmt.Errorf("the public key of %s is %d bytes, expected %d", kid, len(raw), mac.PubKeyLen)
+	if len(raw) != profile.PubKeyLen {
+		return out, fmt.Errorf("the public key of %s is %d bytes, expected %d", kid, len(raw), profile.PubKeyLen)
 	}
-	if got := descr.KID(raw); got != kid {
+	if got := profile.KID(raw); got != kid {
 		return out, fmt.Errorf("the public key offered for %s has identifier %s; identifiers are SHA-1(pubkey)[:16] and this one is not that key",
 			kid, got)
 	}

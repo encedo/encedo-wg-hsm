@@ -17,9 +17,8 @@ func threePeers(t *testing.T) *config.Tree {
 	)
 }
 
-// The stored order is the priority - section 3.1 says so of PEER_REF, and the
-// configuration MAC covers it - so the walk follows it rather than inventing
-// one.
+// The stored order is the priority - the order of the profile's peers, which
+// is what was provisioned - so the walk follows it rather than inventing one.
 func TestWalkFollowsTheStoredOrder(t *testing.T) {
 	tree := threePeers(t)
 	walk := WalkPeers()

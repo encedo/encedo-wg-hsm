@@ -3,14 +3,12 @@ package provision
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"strings"
 
 	hem "github.com/encedo/hem-sdk-go"
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
-	"github.com/encedo/encedo-wg-hsm/internal/handoff"
 	"github.com/encedo/encedo-wg-hsm/internal/policy"
 	"github.com/encedo/encedo-wg-hsm/internal/profile"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
@@ -55,8 +53,6 @@ func (p Params) validateLocked() error {
 	case p.PSK != nil:
 		return session.Fail(session.KindUsage, "a locked profile carries no pre-shared key in this release: "+
 			"it would have to be wrapped by a key that does not exist yet. Use --editable for a peer with a PSK")
-	case p.Adopt:
-		return session.Fail(session.KindUsage, "a locked profile imports no peer keys, so there is nothing to adopt")
 	}
 	for i, peer := range p.Peers {
 		if len(peer.PubKey) != 32 {
@@ -128,13 +124,8 @@ func runLocked(ctx context.Context, client *hem.Client, auth *session.Auth, p Pa
 		return undo(session.Fail(session.KindDevice, "the identity key is not a raw-ECDH Curve25519 key (type %s)", key.Type))
 	}
 
-	res = Result{
-		IfKID:     kid,
-		PublicKey: base64.StdEncoding.EncodeToString(key.PubKey),
-		PeerCount: len(p.Peers),
-		Locked:    true,
-	}
-	res.Server = handoff.Peer{PublicKey: res.PublicKey, Addresses: p.Addrs, Label: p.Label}
+	res = p.result(kid, key.PubKey)
+	res.Locked = true
 	return res, cleanup, nil
 }
 

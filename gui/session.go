@@ -103,8 +103,8 @@ type Profile struct {
 	KID   string
 	Label string
 	Addrs []string
-	// Locked is a profile in its key's own read-only description; the
-	// editable tree of records (provision --editable) is not.
+	// Locked is a profile the HEM keeps read-only (DESCR_RO); an editable
+	// one (provision --editable) is not.
 	Locked bool
 }
 
@@ -130,8 +130,8 @@ type Session interface {
 	// reading is a window now; empty means the phone.
 	Connect(ctx context.Context, kid string, passphrase []byte) error
 
-	// Delete removes one locked profile: its identity key, which cannot be
-	// recovered. Not for a tree, whose peer records would be left behind.
+	// Delete removes one profile: its identity key, which cannot be
+	// recovered.
 	Delete(ctx context.Context, kid string, passphrase []byte) error
 
 	// Disconnect brings the tunnel down and leaves the session usable.

@@ -40,7 +40,7 @@ type fakeSession struct {
 	active   string
 }
 
-// fakeProfiles is the stand-in's list: a locked profile and an editable tree,
+// fakeProfiles is the stand-in's list: a locked profile and an editable one,
 // so both kinds are on screen.
 func fakeProfiles() []Profile {
 	return []Profile{

@@ -7,8 +7,6 @@ import (
 
 	hem "github.com/encedo/hem-sdk-go"
 
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
-	"github.com/encedo/encedo-wg-hsm/internal/mac"
 	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
@@ -47,25 +45,15 @@ func IsProfileKey(flags []string) (bool, string) { return missingFlag(flags, pro
 // IsLockedKey reports whether a key's flags make its profile a locked one.
 func IsLockedKey(flags []string) (bool, string) { return missingFlag(flags, lockedFlags) }
 
-// searchAll returns every configuration the device holds: the trees'
-// interface records and the locked profiles, in that order. Two searches,
-// both answerable without a token where the device allows it.
+// searchAll returns every profile the device holds: one search, answerable
+// without a token where the device allows it.
 func searchAll(ctx context.Context, c *hem.Client, tok TokenFunc) ([]hem.KeyEntry, error) {
-	trees, err := search(ctx, c, tok, descr.MagicInterface)
-	if err != nil {
-		return nil, err
-	}
-	locked, err := search(ctx, c, tok, profile.Magic)
-	if err != nil {
-		return nil, err
-	}
-	return append(trees, locked...), nil
+	return search(ctx, c, tok, profile.Magic)
 }
 
 // loadProfile turns one profile record into a Tree, the shape the tunnel
-// takes. Peers are not keys in the device here: their public keys are in the
-// record, so each peer's KID is computed the way the device would compute it,
-// which keeps failover, the state file and peer selection working unchanged.
+// takes. Peers are not keys in the device: their public keys are in the
+// record, and each peer's KID is computed the way the device would compute it.
 func loadProfile(ctx context.Context, c *hem.Client, tok TokenFunc, entry hem.KeyEntry, ring keyring) (*Tree, error) {
 	if ok, missing := IsProfileKey(entry.Flags); !ok {
 		return nil, fmt.Errorf("profile %q is on key %s, which is not %s, so it is not used. "+
@@ -73,7 +61,11 @@ func loadProfile(ctx context.Context, c *hem.Client, tok TokenFunc, entry hem.Ke
 	}
 	locked, _ := IsLockedKey(entry.Flags)
 	t := &Tree{IfKID: entry.KID, IfLabel: entry.Label, Locked: locked}
-	// As in loadFrom: the identity's scope first, so one approval covers it.
+	// The identity's own scope is asked for first, before anything is read,
+	// although it is used last: the first token request carries whatever else
+	// the command expects (session.Device.Expect), so one approval covers the
+	// key, the reads and the command's own writes, with keymgmt:use:<kid> at
+	// its head, where the phone shows the key's label.
 	useTok, err := tok(ctx, "keymgmt:use:"+t.IfKID)
 	if err != nil {
 		return nil, err
@@ -91,22 +83,20 @@ func loadProfile(ctx context.Context, c *hem.Client, tok TokenFunc, entry hem.Ke
 		}
 	}
 	t.Profile = append([]byte(nil), entry.Descr...)
-	t.Iface = descr.Interface{Addrs: p.Addrs, MTU: p.MTU, DNS: p.DNS, ListenPort: p.ListenPort}
+	t.Iface = Interface{Addrs: p.Addrs, MTU: p.MTU, DNS: p.DNS, ListenPort: p.ListenPort}
 	for _, pp := range p.Peers {
 		if pp.Keepalive > 255 {
 			return nil, fmt.Errorf("profile %q: peer %s keepalive %d s, this client takes at most 255",
 				entry.Label, pp.Label(), pp.Keepalive)
 		}
 		t.Peers = append(t.Peers, Peer{
-			KID:    descr.KID(pp.PubKey[:]),
-			Label:  pp.Label(),
-			PubKey: pp.PubKey,
-			Peer: descr.Peer{
-				Endpoint:   pp.Endpoint,
-				AllowedIPs: pp.AllowedIPs,
-				Keepalive:  uint8(pp.Keepalive),
-				PSKWrapped: pp.PSKWrapped,
-			},
+			KID:        profile.KID(pp.PubKey[:]),
+			Label:      pp.Label(),
+			PubKey:     pp.PubKey,
+			Endpoint:   pp.Endpoint,
+			AllowedIPs: pp.AllowedIPs,
+			Keepalive:  uint8(pp.Keepalive),
+			PSKWrapped: pp.PSKWrapped,
 		})
 	}
 	return t, nil
@@ -114,9 +104,9 @@ func loadProfile(ctx context.Context, c *hem.Client, tok TokenFunc, entry hem.Ke
 
 // SignProfile computes an editable profile's MAC inside the device, with the
 // identity key itself (keymgmt:use:<kid>), over profile.MACMessage.
-func SignProfile(ctx context.Context, c *hem.Client, useTok, kid string, pub [mac.PubKeyLen]byte, unsigned []byte) ([profile.MACLen]byte, error) {
+func SignProfile(ctx context.Context, c *hem.Client, useTok, kid string, pub [profile.PubKeyLen]byte, unsigned []byte) ([profile.MACLen]byte, error) {
 	var out [profile.MACLen]byte
-	sum, err := c.HmacHash(ctx, useTok, kid, profile.MACMessage(pub, unsigned), hem.CryptoOpts{Alg: mac.Alg, ExtKID: kid})
+	sum, err := c.HmacHash(ctx, useTok, kid, profile.MACMessage(pub, unsigned), hem.CryptoOpts{Alg: MACAlg, ExtKID: kid})
 	if err != nil {
 		return out, fmt.Errorf("signing the profile: %w", err)
 	}
@@ -130,13 +120,13 @@ func SignProfile(ctx context.Context, c *hem.Client, useTok, kid string, pub [ma
 // VerifyProfile checks an editable profile's MAC inside the device. A profile
 // without one, or with one that does not verify, is not used: somebody with
 // keymgmt:upd alone could have written it.
-func VerifyProfile(ctx context.Context, c *hem.Client, useTok, kid string, pub [mac.PubKeyLen]byte, raw []byte, p profile.Profile) error {
+func VerifyProfile(ctx context.Context, c *hem.Client, useTok, kid string, pub [profile.PubKeyLen]byte, raw []byte, p profile.Profile) error {
 	if !p.HasMAC {
-		return fmt.Errorf("%w: an editable profile without a MAC", mac.ErrNotAuthentic)
+		return fmt.Errorf("%w: an editable profile without a MAC", ErrNotAuthentic)
 	}
 	msg := profile.MACMessage(pub, profile.Unsigned(raw))
-	if err := c.HmacVerify(ctx, useTok, kid, msg, p.MAC[:], hem.CryptoOpts{Alg: mac.Alg, ExtKID: kid}); err != nil {
-		return fmt.Errorf("%w: %w", mac.ErrNotAuthentic, err)
+	if err := c.HmacVerify(ctx, useTok, kid, msg, p.MAC[:], hem.CryptoOpts{Alg: MACAlg, ExtKID: kid}); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotAuthentic, err)
 	}
 	return nil
 }

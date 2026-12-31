@@ -9,31 +9,38 @@ import (
 
 	hem "github.com/encedo/hem-sdk-go"
 
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
 	"github.com/encedo/encedo-wg-hsm/internal/profile"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
 )
 
-// cmdWipe removes every WG:* record from the device (section 10.3).
+// Prefixes of the keys wg-hem 0.9.4 and earlier wrote: an identity key with
+// the interface record, one imported public key per peer. Nothing reads them
+// any more; wipe still finds them, so a device provisioned by those builds can
+// be cleared.
+const (
+	oldIfMagic   = "WG:if:"
+	oldPeerMagic = "WG:pr:"
+)
+
+// cmdWipe removes the VPN profiles from the device, or one of them.
 //
-// The interface key is a private key that exists nowhere else, so deleting it
+// A profile's key is a private key that exists nowhere else, so deleting it
 // destroys the identity: the other end of the tunnel will have to be given a new
 // public key. That is worth spelling out and worth a typed confirmation, not a
-// y/n. Peer records are imported public keys and cost nothing to recreate.
+// y/n.
 func cmdWipe(args []string) error {
 	fs := flag.NewFlagSet("wipe", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	dev := addDeviceFlags(fs)
 	yes := fs.Bool("yes", false, "skip the confirmation prompt")
-	peersOnly := fs.Bool("peers-only", false, "delete the peer records but keep the identity key")
-	onlyKID := fs.String("kid", "", "delete only this locked profile (its identity key)")
+	onlyKID := fs.String("kid", "", "delete only this profile (its identity key)")
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: wg-hem wipe [flags]
 
-Deletes the WG:* records this client uses and the locked profiles. Without
---peers-only that includes the identity keys, whose private half exists only
-inside the device: once one is gone the interface has a different public key
-and every peer must be told. --kid deletes one locked profile alone.
+Deletes the VPN profiles in the HEM, and any keys left by wg-hem 0.9.4 and
+earlier (WG:if: and WG:pr:). A profile's identity key has its private half
+only inside the device: once it is gone the interface has a different public
+key and every server must be told. --kid deletes one profile alone.
 
 Flags:
 `)
@@ -50,39 +57,36 @@ Flags:
 	}
 	defer auth.Wipe()
 
-	// Deliberately not config.Load: a configuration that fails its MAC is
-	// exactly one someone might need to clear, so wiping must not depend on it
-	// verifying. Records are found by prefix instead.
-	ifs, err := listRecords(ctx, client, auth, descr.MagicInterface)
+	// Deliberately not config.Load: a profile that fails its MAC is exactly one
+	// someone might need to clear, so wiping must not depend on it verifying.
+	// Keys are found by prefix instead.
+	ifs, err := listRecords(ctx, client, auth, profile.Magic)
 	if err != nil {
 		return err
 	}
-	peers, err := listRecords(ctx, client, auth, descr.MagicPeer)
+	oldIfs, err := listRecords(ctx, client, auth, oldIfMagic)
 	if err != nil {
 		return err
 	}
-	profiles, err := listRecords(ctx, client, auth, profile.Magic)
+	peers, err := listRecords(ctx, client, auth, oldPeerMagic)
 	if err != nil {
 		return err
-	}
-	ifs = append(ifs, profiles...)
-	if *peersOnly {
-		ifs = nil
 	}
 	if *onlyKID != "" {
 		var one []hem.KeyEntry
-		for _, e := range profiles {
+		for _, e := range ifs {
 			if e.KID == strings.ToLower(*onlyKID) {
 				one = append(one, e)
 			}
 		}
 		if len(one) == 0 {
-			return failf(exitUsage, "--kid %s: no locked profile with that key id", *onlyKID)
+			return failf(exitUsage, "--kid %s: no profile with that key id", *onlyKID)
 		}
-		ifs, peers = one, nil
+		ifs, oldIfs, peers = one, nil, nil
 	}
+	ifs = append(ifs, oldIfs...)
 	if len(ifs)+len(peers) == 0 {
-		fmt.Fprintln(os.Stderr, "Nothing to wipe: the device holds no WG:* records.")
+		fmt.Fprintln(os.Stderr, "Nothing to wipe: the device holds no VPN profile.")
 		return nil
 	}
 
@@ -92,7 +96,7 @@ Flags:
 		fmt.Fprintf(os.Stderr, "  %s  %-28s  identity key - private, not recoverable\n", e.KID, e.Label)
 	}
 	for _, e := range peers {
-		fmt.Fprintf(os.Stderr, "  %s  %-28s  peer public key\n", e.KID, e.Label)
+		fmt.Fprintf(os.Stderr, "  %s  %-28s  peer public key (wg-hem 0.9.4 or earlier)\n", e.KID, e.Label)
 	}
 
 	if !*yes {
@@ -109,9 +113,6 @@ Flags:
 	if err != nil {
 		return err
 	}
-	// Peers first: if this is interrupted, an interface record referencing a
-	// deleted peer is a configuration that refuses to start, which is a safer
-	// place to be interrupted than an orphaned identity key nobody can find.
 	deleted := 0
 	for _, e := range append(append([]hem.KeyEntry{}, peers...), ifs...) {
 		if err := client.DeleteKey(ctx, delTok, e.KID); err != nil {

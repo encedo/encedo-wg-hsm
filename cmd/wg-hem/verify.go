@@ -11,7 +11,6 @@ import (
 	hem "github.com/encedo/hem-sdk-go"
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
-	"github.com/encedo/encedo-wg-hsm/internal/mac"
 	"github.com/encedo/encedo-wg-hsm/internal/profile"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
 )
@@ -27,8 +26,9 @@ func cmdVerify(args []string) error {
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: wg-hem verify [flags]
 
-Reads the configuration out of the HEM and checks its MAC, then prints it.
-Exit code 4 means the stored configuration is not the one that was provisioned.
+Reads the VPN profile out of the HEM and checks it, then prints it: a locked
+profile by the key's read-only flag, an editable one by its MAC, which the HEM
+verifies. Exit code 4 means an editable profile is not the one that was written.
 
 Flags:
 `)
@@ -46,13 +46,10 @@ Flags:
 	}
 	defer auth.Wipe()
 
-	switch {
-	case tree.Locked:
+	if tree.Locked {
 		fmt.Fprintln(os.Stderr, "Profile verified: it is in the identity key's own description, which the HEM keeps read-only.")
-	case tree.Profile != nil:
+	} else {
 		fmt.Fprintln(os.Stderr, "Profile verified: an editable profile whose MAC the HEM checked.")
-	default:
-		fmt.Fprintln(os.Stderr, "Configuration verified: the stored records are the ones that were provisioned.")
 	}
 	dumpTree(tree)
 	reportRunningPeer(tree)
@@ -63,10 +60,10 @@ Flags:
 // configuration no longer names.
 //
 // The configuration authenticates and the tunnel works, and they can still
-// disagree: `peer update` re-signs the tree without touching a running
-// interface, so an authentic tree and a stale interface look alike from the MAC
-// alone. It lives here rather than in `status` because answering it needs the
-// tree, and reading the tree is this command's job - `status` reports what is
+// disagree: `peer update` rewrites the profile without touching a running
+// interface, so an authentic profile and a stale interface look alike from the
+// MAC alone. It lives here rather than in `status` because answering it needs
+// the profile, and reading it is this command's job - `status` reports what is
 // running and asks nobody for anything.
 func reportRunningPeer(tree *config.Tree) {
 	names, err := session.Running()
@@ -116,21 +113,17 @@ func dumpTree(t *config.Tree) {
 	if t.Iface.ListenPort != 0 {
 		fmt.Printf("interface.listen-port %d\n", t.Iface.ListenPort)
 	}
-	switch {
-	case t.Locked:
+	if t.Locked {
 		fmt.Printf("interface.locked true\n")
-	case t.Profile != nil:
+	} else {
 		fmt.Printf("interface.locked false\n")
 		if p, err := profile.Decode(t.Profile); err == nil {
 			fmt.Printf("interface.mac %x\n", p.MAC)
 		}
-	default:
-		fmt.Printf("interface.mac %x\n", t.Iface.MAC)
 	}
 
 	for i, p := range t.Peers {
-		// The index is the failover priority, which is what the reference order
-		// in the interface record encodes.
+		// The index is the failover priority: the order of the profile's peers.
 		fmt.Printf("peer.%d.kid %s\n", i, p.KID)
 		fmt.Printf("peer.%d.label %s\n", i, p.Label)
 		fmt.Printf("peer.%d.pubkey %s\n", i, base64.StdEncoding.EncodeToString(p.PubKey[:]))
@@ -149,7 +142,7 @@ func dumpTree(t *config.Tree) {
 // other reason loading can fail. The first has its own exit code because it is
 // the one that means someone changed something.
 func classifyLoad(err error) error {
-	if errors.Is(err, mac.ErrNotAuthentic) {
+	if errors.Is(err, config.ErrNotAuthentic) {
 		return failf(exitIntegrit, "%w", err)
 	}
 	var he *hem.HemError

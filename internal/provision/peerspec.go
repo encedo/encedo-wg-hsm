@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
 // pubKeyLen is the length of a Curve25519 public key.
@@ -28,7 +28,7 @@ const keyType = "CURVE25519"
 type PeerSpec struct {
 	PubKey     []byte
 	Label      string
-	Endpoint   descr.Endpoint
+	Endpoint   profile.Endpoint
 	AllowedIPs []netip.Prefix
 	Keepalive  uint8
 }
@@ -109,10 +109,10 @@ func ParsePeerSpec(s string) (PeerSpec, error) {
 
 // parseEndpoint accepts host:port with host being an IPv4 literal, a bracketed
 // IPv6 literal, or a name to resolve at startup.
-func parseEndpoint(s string) (descr.Endpoint, error) {
-	var e descr.Endpoint
+func parseEndpoint(s string) (profile.Endpoint, error) {
+	var e profile.Endpoint
 	if ap, err := netip.ParseAddrPort(s); err == nil {
-		return descr.Endpoint{IP: ap.Addr().Unmap(), Port: ap.Port()}, nil
+		return profile.Endpoint{IP: ap.Addr().Unmap(), Port: ap.Port()}, nil
 	}
 	host, portStr, err := net.SplitHostPort(s)
 	if err != nil {
@@ -125,25 +125,8 @@ func parseEndpoint(s string) (descr.Endpoint, error) {
 	if host == "" {
 		return e, fmt.Errorf("endpoint %q: missing host", s)
 	}
-	if len(host) > descr.MaxHostname {
-		return e, fmt.Errorf("endpoint hostname is %d bytes, max %d", len(host), descr.MaxHostname)
+	if len(host) > profile.MaxHostname {
+		return e, fmt.Errorf("endpoint hostname is %d bytes, max %d", len(host), profile.MaxHostname)
 	}
-	return descr.Endpoint{Host: host, Port: uint16(port)}, nil
-}
-
-// Record builds the peer's stored form. wrappedPSK is nil when the peer has no
-// pre-shared key.
-func (p PeerSpec) Record(wrappedPSK []byte) (descr.Peer, error) {
-	rec := descr.Peer{
-		Endpoint:   p.Endpoint,
-		AllowedIPs: p.AllowedIPs,
-		Keepalive:  p.Keepalive,
-		PSKWrapped: wrappedPSK,
-	}
-	// Encoding here rather than at write time so an over-budget peer is
-	// reported before anything is stored in the device.
-	if _, err := rec.Encode(); err != nil {
-		return rec, err
-	}
-	return rec, nil
+	return profile.Endpoint{Host: host, Port: uint16(port)}, nil
 }

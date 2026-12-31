@@ -103,7 +103,7 @@ resolver may be behind the tunnel that the answer is needed to build.
 ## `wg-hem` — no config file at all
 
 The addresses, peers, routes, DNS and MTU live in the HEM, and nothing is written
-to disk. Since 1.0 a configuration is a **locked VPN profile**: the whole of it in
+to disk. Since 0.9.5 a configuration is a **VPN profile**, by default a locked one: the whole of it in
 the description of its own identity key, written when the key is made and kept
 read-only by the device for the life of the key (firmware 1.4, key mode
 `DESCR_RO`). Nobody can change it afterwards - not the user, not a token that may
@@ -115,9 +115,9 @@ in a profile's 255 bytes. Format: [WG-CONFIG-TLV.md](WG-CONFIG-TLV.md).
 changeable: it carries a MAC computed inside the device, `wg-hem peer` changes
 it without changing the public key, and it can carry a pre-shared key. The
 window offers both kinds on its New VPN profile page, which an import fills
-from the file. The older tree of records
-([ENCEDO-WG-CONFIGFREE-SPEC.md](ENCEDO-WG-CONFIGFREE-SPEC.md)) is still read,
-and written with `--tree`.
+from the file. The tree of records that 0.9.4 and earlier wrote (`WG:if:` and
+`WG:pr:` keys) is no longer read since 0.9.6: provision a profile again, and
+`wg-hem wipe` clears the old keys. Design: [ENCEDO-WG-CONFIGFREE-SPEC.md](ENCEDO-WG-CONFIGFREE-SPEC.md).
 
 ### Start from a file you already have
 
@@ -167,12 +167,12 @@ printed public key to whoever runs the other end — the far side sees an ordina
 WireGuard peer. `--label` names the profile (the key's label, which stays
 changeable); the window shows profiles by it.
 
-With `--editable` (or `--tree`) a pre-shared key comes from the infrastructure over stdin
+With `--editable` a pre-shared key comes from the infrastructure over stdin
 (`--psk -`) or is generated locally (`--psk generate`), never from the command
 line, where it would sit in the process list.
 
 If provisioning cannot finish, it removes the identity key it created rather than
-leaving a key no record names and `wipe` cannot find.
+leaving a key no profile names and `wipe` cannot find.
 
 ### Bring the tunnel up
 
@@ -181,17 +181,17 @@ within 15 seconds is reported and another offered.
 
 ```bash
 sudo wg-hem up                    # add --debug to trace every handshake ECDH
-sudo wg-hem status                # state, live counters, and a fresh MAC check
+sudo wg-hem status                # state and live counters
 sudo wg-hem down
 ```
 
 ### Inspect and maintain
 
 ```bash
-wg-hem verify                     # print the configuration (and re-check the MAC of a tree)
-wg-hem peer add|remove|update     # editable profiles (and trees); re-signed inside the HEM
-wg-hem wipe                       # remove every profile and WG:* record (typed confirmation)
-wg-hem wipe --kid <KID>           # remove one locked profile
+wg-hem verify                     # print the profile (and re-check an editable one's MAC)
+wg-hem peer add|remove|update     # editable profiles; re-signed inside the HEM, same key
+wg-hem wipe                       # remove every profile, and keys left by 0.9.4 (typed confirmation)
+wg-hem wipe --kid <KID>           # remove one profile
 wg-hem version                    # the release this binary was built from
 ```
 

@@ -34,7 +34,7 @@ func cmdUp(args []string) error {
   wg-hem up [--interface wg0] [--peer N | --peer-pubkey PREFIX] [device flags]
 
 With more than one peer and neither selection flag, the peer is asked for; the
-order is the one the interface record stores, which is the failover priority.
+order is the one the profile stores, which is the failover priority.
 A peer that never answers is reported and another is offered.
 
 A few minutes before the session ends it is renewed by asking again: a new

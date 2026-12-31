@@ -126,13 +126,13 @@ func matchIdentity(ids []config.Identity, want string) (string, error) {
 // promptForIdentity asks, and - unlike the peer prompt - offers no default.
 //
 // The list is ordered oldest first, which is a real order and not merely a
-// stable one. It is still not a preference: PEER_REF order is the failover
+// stable one. It is still not a preference: the profile's peer order is the failover
 // priority the provisioner wrote down, so defaulting to the first peer honours
 // somebody's decision, while defaulting to the oldest identity would invent one.
 // Pressing return would connect as whichever key happens to be longest-standing,
 // which is a fact about history rather than about intent.
 func promptForIdentity(ids []config.Identity) (string, error) {
-	fmt.Fprintln(os.Stderr, "This device holds several interface keys:")
+	fmt.Fprintln(os.Stderr, "This device holds several VPN profiles:")
 	for i, id := range ids {
 		fmt.Fprintf(os.Stderr, "  %d) %-20s %s  %s\n", i+1, id.Label, id.KID, addrList(id.Addrs))
 	}

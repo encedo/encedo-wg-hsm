@@ -14,24 +14,20 @@ the file is key material.
 
 ## Relation to the DESCR records
 
-`ENCEDO-WG-CONFIGFREE-SPEC.md` §3 already defines a TLV encoding, split over
-128 B `descr` records of keys in the module (`WG:if:` and `WG:pr:`). This
-proposal is the same encoding in a single stream, for a configuration that does
-not live in the module's key repository:
+Encedo WG 0.9.4 and earlier split a configuration over 128 B `descr` records of
+several keys in the module (`WG:if:` and `WG:pr:`, version 2.4 of
+`ENCEDO-WG-CONFIGFREE-SPEC.md`). That format is gone since 0.9.6; its tag
+numbers and value layouts live on here:
 
-- the tags and value layouts of §3.1 and §3.2 are kept unchanged (`0x01`–`0x05`,
+- the interface and peer tags keep their numbers and layouts (`0x01`–`0x05`,
   `0x07`, `0x10`–`0x15`);
-- the encoding rules of §3 are kept: ascending tags, no zero-valued optional
-  numeric tag, one encoding per configuration, a decoder that rejects instead of
+- the encoding rules are kept: ascending tags, no zero-valued optional numeric
+  tag, one encoding per configuration, a decoder that rejects instead of
   normalising;
-- new tags are added only for what the DESCR records do not need to carry: the
-  keys themselves, and the `wg-quick` options the config-free client leaves out;
-- tags that only make sense inside the key repository are not used here:
-  `0x06` PEER_REF, `0x16` PSK_WRAPPED, `0x7F` MAC.
+- `0x06` PEER_REF named a peer key in the module and is not used any more;
+  `0x16` PSK_WRAPPED and `0x7F` MAC appear only in an editable profile (below).
 
-The two formats can share one codec.
-
-## In a HEM key: the locked profile
+## In a HEM key: the VPN profile
 
 Encedo WG (since 0.9.5) stores a whole configuration in the `descr` of its own identity
 key, created in one `keymgmt/create` with `mode: "ECDH_RAW,DESCR_RO"` (firmware
@@ -195,13 +191,13 @@ PersistentKeepalive = 25
 ## Open questions
 
 1. **Scripts longer than 255 B.** The 1 B length is kept so that the codec stays
-   the one of the DESCR records. A longer `PreUp`/`PostUp`/`PreDown`/`PostDown`
+   the one of the profile. A longer `PreUp`/`PostUp`/`PreDown`/`PostDown`
    command cannot be encoded. Either accept that limit or give these four tags a
    2 B length.
 2. **Integrity.** The blob has no checksum and no MAC. A QR code and a file
    system bring their own error detection; a blob stored in a module or sent
-   over a network may want a CRC or a MAC as the last TLV, as `0x7F` is in the
-   `WG:if:` record.
+   over a network may want a CRC or a MAC as the last TLV, as `0x7F` is in an
+   editable profile.
 3. **Protecting a blob that carries secrets.** PRIVATE_KEY and PSK are in the
    clear. Where the blob leaves the machine it should be sealed as a whole
    rather than field by field.

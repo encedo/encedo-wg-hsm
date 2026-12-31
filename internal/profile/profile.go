@@ -1,7 +1,7 @@
-// Package profile encodes and decodes a locked VPN profile: a complete
-// WireGuard client configuration in the descr field of the identity key
-// itself, written once when the key is created and never changeable after
-// (firmware 1.4, key mode DESCR_RO).
+// Package profile encodes and decodes a VPN profile: a complete WireGuard
+// client configuration in the descr field of the identity key itself -
+// locked, written once when the key is created and never changeable after
+// (firmware 1.4, key mode DESCR_RO), or editable, under a MAC.
 //
 // The TLV stream is the one of docs/WG-CONFIG-TLV.md - the tags and value
 // layouts of the config-free records, the interface section followed by one
@@ -26,9 +26,8 @@
 //     key, which needs the identity key to exist before the descr is written.
 //
 // The record is at most MaxSize bytes, with no terminator and no padding: the
-// device stores the exact length. The parser is strict for the reason the
-// descr records' is - one configuration has one encoding, and anything else
-// is an error, never something to normalise.
+// device stores the exact length. The parser is strict: one configuration has
+// one encoding, and anything else is an error, never something to normalise.
 package profile
 
 import (
@@ -37,8 +36,6 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
-
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
 )
 
 // Magic is the descr prefix of a profile record.
@@ -108,7 +105,7 @@ const MaxHostname = 253
 // Profile is a decoded profile.
 type Profile struct {
 	Addrs      []netip.Prefix // at least one
-	MTU        uint16         // 0 = absent, see descr.DefaultMTU
+	MTU        uint16         // 0 = absent, see DefaultMTU
 	DNS        []netip.Addr
 	ListenPort uint16 // 0 = absent
 	Peers      []Peer // at least one; the order is the failover priority
@@ -122,7 +119,7 @@ type Profile struct {
 // Peer is one peer section.
 type Peer struct {
 	PubKey     [32]byte
-	Endpoint   descr.Endpoint // required: this client dials the peer
+	Endpoint   Endpoint       // required: this client dials the peer
 	AllowedIPs []netip.Prefix // at least one
 	Keepalive  uint16         // seconds; 0 = disabled
 	PSKWrapped []byte         // PSKWrappedLen bytes, or nil
@@ -537,12 +534,12 @@ func (p *Peer) field(tag byte, v []byte, once map[byte]bool) error {
 			if err := length(v, 6, "ENDPOINT4"); err != nil {
 				return err
 			}
-			p.Endpoint = descr.Endpoint{IP: netip.AddrFrom4([4]byte(v[:4])), Port: binary.BigEndian.Uint16(v[4:])}
+			p.Endpoint = Endpoint{IP: netip.AddrFrom4([4]byte(v[:4])), Port: binary.BigEndian.Uint16(v[4:])}
 		case tagEndpoint6:
 			if err := length(v, 18, "ENDPOINT6"); err != nil {
 				return err
 			}
-			p.Endpoint = descr.Endpoint{IP: netip.AddrFrom16([16]byte(v[:16])), Port: binary.BigEndian.Uint16(v[16:])}
+			p.Endpoint = Endpoint{IP: netip.AddrFrom16([16]byte(v[:16])), Port: binary.BigEndian.Uint16(v[16:])}
 			if p.Endpoint.IP.Is4In6() {
 				return errors.New("ENDPOINT6 holds an IPv4 address")
 			}
@@ -554,7 +551,7 @@ func (p *Peer) field(tag byte, v []byte, once map[byte]bool) error {
 			if err := checkHost(host); err != nil {
 				return err
 			}
-			p.Endpoint = descr.Endpoint{Host: host, Port: binary.BigEndian.Uint16(v[:2])}
+			p.Endpoint = Endpoint{Host: host, Port: binary.BigEndian.Uint16(v[:2])}
 		}
 		if p.Endpoint.Port == 0 {
 			return errors.New("endpoint port 0")

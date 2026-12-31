@@ -9,23 +9,21 @@ import (
 
 	hem "github.com/encedo/hem-sdk-go"
 
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
 	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
-// A device may hold several interface records - several private keys, each with
-// its own peers and its own configuration (section 2). They do not interact: one MAC
-// closes over one identity and the peers it names. The only thing multiplicity
-// changes is that something has to choose, and the rule is the one section 6.2 step 5
-// already applies to peers - one is used without asking, several are offered.
+// A device may hold several profiles - several private keys, each with its own
+// peers and its own configuration. They do not interact. The only thing
+// multiplicity changes is that something has to choose, and the rule is the one
+// already applied to peers - one is used without asking, several are offered.
 //
 // The order is forced rather than preferred. `keymgmt:use:<if_kid>` names one
 // key, so the choice cannot come after the token that depends on it. Listing is
 // therefore separate from loading, and cheap: search alone, which a device with
 // allow_keysearch answers without any token at all.
 
-// Identity is one interface record as the repository presents it, before it has
-// been resolved or authenticated.
+// Identity is one profile as the repository presents it, before it has been
+// resolved or authenticated.
 type Identity struct {
 	KID   string
 	Label string
@@ -45,11 +43,9 @@ type Identity struct {
 	// ordered by - see describe.
 	Created int64
 
-	// Profile is a profile in the key's own descr (locked.go) rather than a
-	// tree of records; Locked one the device keeps read-only (DESCR_RO). Like
-	// Addrs, what the device reports, not yet checked: LoadIdentity checks.
-	Profile bool
-	Locked  bool
+	// Locked is a profile the device keeps read-only (DESCR_RO). Like Addrs,
+	// what the device reports, not yet checked: LoadIdentity checks.
+	Locked bool
 }
 
 // ChooseFunc is asked which identity to use, and only when there is a real
@@ -60,11 +56,10 @@ type Identity struct {
 // privileged component asked to load a named identity is never asked at all.
 type ChooseFunc func([]Identity) (kid string, err error)
 
-// Identities lists the interface records the device holds.
+// Identities lists the profiles the device holds.
 //
 // It is what a window calls before it can offer anything, and it authenticates
-// nothing - the MAC covers one identity and its peers, so there is no signature
-// over "the set of identities" to check. What it returns is the repository's
+// nothing - there is no signature over "the set of identities" to check. What it returns is the repository's
 // claim about what exists, which is exactly what a person is being asked to
 // choose from.
 func Identities(ctx context.Context, c *hem.Client, tok TokenFunc) ([]Identity, error) {
@@ -78,7 +73,7 @@ func Identities(ctx context.Context, c *hem.Client, tok TokenFunc) ([]Identity, 
 // LoadIdentity loads and authenticates the identity with this KID.
 //
 // This is the privileged component's entry point: it is told which identity to
-// bring up and reads the tree itself rather than being handed one. Naming it by
+// bring up and reads the profile itself rather than being handed one. Naming it by
 // KID rather than passing an Identity is deliberate - the name crosses a process
 // boundary, and a KID is the only part of an Identity that means anything on the
 // other side of one.
@@ -89,10 +84,10 @@ func LoadIdentity(ctx context.Context, c *hem.Client, tok TokenFunc, ifKID strin
 // LoadIdentityWithKeys is LoadIdentity for a caller that already has the public
 // keys, which spares a `keymgmt:get` token and one device call per peer.
 //
-// The saving is not why it is safe. Identifiers and records are still read from
-// the device, freshly - the MAC authenticates a tree without saying which
-// version is current, so an old one replayed would verify - and every supplied
-// key is checked against the identifier it claims. `KID = SHA-1(pubkey)[0:16]`,
+// The saving is not why it is safe. The profile is still read from the device,
+// freshly - an editable profile's MAC does not say which version is current, so
+// an old one replayed would verify - and every supplied key is checked against
+// the identifier it claims. `KID = SHA-1(pubkey)[0:16]`,
 // so offering the wrong key for an identifier the caller did not choose is a
 // second-preimage attack, not a substitution.
 //
@@ -111,7 +106,7 @@ func loadNamed(ctx context.Context, c *hem.Client, tok TokenFunc, ifKID string, 
 			return loadFrom(ctx, c, tok, e, ring)
 		}
 	}
-	return nil, fmt.Errorf("the device holds no configuration (profile or %s record) for identity %s", descr.MagicInterface, ifKID)
+	return nil, fmt.Errorf("the device holds no VPN profile for identity %s", ifKID)
 }
 
 // describe turns what search returned into what a person can choose between,
@@ -131,16 +126,9 @@ func describe(entries []hem.KeyEntry) []Identity {
 	ids := make([]Identity, 0, len(entries))
 	for _, e := range entries {
 		id := Identity{KID: e.KID, Label: e.Label, Created: e.Created}
-		if profile.IsProfile(e.Descr) {
-			id.Profile = true
-			id.Locked, _ = IsLockedKey(e.Flags)
-			if p, err := profile.Decode(e.Descr); err == nil {
-				id.Addrs = p.Addrs
-			}
-		} else if raw, err := descr.Normalize(e.Descr); err == nil {
-			if iface, err := descr.DecodeInterface(raw[:]); err == nil {
-				id.Addrs = iface.Addrs
-			}
+		id.Locked, _ = IsLockedKey(e.Flags)
+		if p, err := profile.Decode(e.Descr); err == nil {
+			id.Addrs = p.Addrs
 		}
 		ids = append(ids, id)
 	}
@@ -165,7 +153,7 @@ func pick(entries []hem.KeyEntry, choose ChooseFunc) (hem.KeyEntry, error) {
 	}
 
 	if choose == nil {
-		return hem.KeyEntry{}, fmt.Errorf("the device holds %d interface records (%s) and there is nothing here to choose between them",
+		return hem.KeyEntry{}, fmt.Errorf("the device holds %d VPN profiles (%s) and there is nothing here to choose between them",
 			len(entries), strings.Join(kidsOf(entries), ", "))
 	}
 	kid, err := choose(describe(entries))
@@ -179,7 +167,7 @@ func pick(entries []hem.KeyEntry, choose ChooseFunc) (hem.KeyEntry, error) {
 	}
 	// Not a device fault and not the caller's either: whatever chose returned a
 	// name for something that was not on the list it was given.
-	return hem.KeyEntry{}, fmt.Errorf("identity %s was chosen, and the device holds no such interface record", kid)
+	return hem.KeyEntry{}, fmt.Errorf("identity %s was chosen, and the device holds no such profile", kid)
 }
 
 func kidsOf(entries []hem.KeyEntry) []string {

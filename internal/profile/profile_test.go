@@ -7,8 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
 )
 
 func key(start byte) (k [32]byte) {
@@ -24,7 +22,7 @@ func typical() Profile {
 		Addrs: []netip.Prefix{netip.MustParsePrefix("10.2.1.97/28")},
 		Peers: []Peer{{
 			PubKey:     key(0x41),
-			Endpoint:   descr.Endpoint{Host: "wg.ence.do", Port: 51820},
+			Endpoint:   Endpoint{Host: "wg.ence.do", Port: 51820},
 			AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.2.0.1/32")},
 			Keepalive:  25,
 		}},
@@ -67,13 +65,13 @@ func TestRoundTrip(t *testing.T) {
 			Peers: []Peer{
 				{
 					PubKey:     key(1),
-					Endpoint:   descr.Endpoint{IP: netip.MustParseAddr("203.0.113.1"), Port: 51820},
+					Endpoint:   Endpoint{IP: netip.MustParseAddr("203.0.113.1"), Port: 51820},
 					AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
 					Keepalive:  300, // the 2-byte form
 				},
 				{
 					PubKey:     key(2),
-					Endpoint:   descr.Endpoint{IP: netip.MustParseAddr("2001:db8::1"), Port: 443},
+					Endpoint:   Endpoint{IP: netip.MustParseAddr("2001:db8::1"), Port: 443},
 					AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
 				},
 			},
@@ -128,7 +126,7 @@ func TestEncodeRefuses(t *testing.T) {
 	bad := map[string]func(*Profile){
 		"no address":     func(p *Profile) { p.Addrs = nil },
 		"no peer":        func(p *Profile) { p.Peers = nil },
-		"no endpoint":    func(p *Profile) { p.Peers[0].Endpoint = descr.Endpoint{} },
+		"no endpoint":    func(p *Profile) { p.Peers[0].Endpoint = Endpoint{} },
 		"port 0":         func(p *Profile) { p.Peers[0].Endpoint.Port = 0 },
 		"no allowed ips": func(p *Profile) { p.Peers[0].AllowedIPs = nil },
 		"ip as host":     func(p *Profile) { p.Peers[0].Endpoint.Host = "192.0.2.1" },
@@ -191,7 +189,7 @@ func TestIsProfile(t *testing.T) {
 		t.Error("magic not recognised")
 	}
 	if IsProfile([]byte("WG:if:\x02")) {
-		t.Error("an interface record taken for a profile")
+		t.Error("a 0.9.4 interface record taken for a profile")
 	}
 }
 

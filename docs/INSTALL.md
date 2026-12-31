@@ -30,11 +30,9 @@ tar xzf wg-hem-cli-linux-arm64.tar.gz    # wg-hem-cli-linux-arm64/{wg-hem,wg-qui
 description of its identity key, which 1.4 keeps read-only and lets be 255
 bytes; WireGuard also needs the raw X25519 shared secret, which the device
 returns only for a key created with mode `ECDH_RAW`. `wg-hem provision` creates
-the key that way and checks both before anything is used. On firmware 1.3,
-`wg-hem provision --editable` writes the older, editable tree of records
-instead. A configuration written by an older build
-for the 64-byte firmware can not be read; remove it with `wg-hem wipe` and
-provision again.
+the key that way and checks both before anything is used. A configuration
+written by 0.9.4 or earlier (the tree of `WG:if:`/`WG:pr:` records) is not read
+since 0.9.6; remove it with `wg-hem wipe` and provision again.
 
 **Windows comes with its driver.** `wg-hem-cli-windows-<arch>.zip` holds both clients,
 the `wintun.dll` they need, and the licences of both — unpack it and everything

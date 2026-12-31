@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
 // treeWith builds an authenticated-looking configuration. Nothing here talks to
@@ -32,9 +32,9 @@ func testPeer(label string, keyByte byte, endpoint string, allowed ...string) co
 		port = port*10 + uint16(c-'0')
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		p.Endpoint = descr.Endpoint{IP: ip, Port: port}
+		p.Endpoint = profile.Endpoint{IP: ip, Port: port}
 	} else {
-		p.Endpoint = descr.Endpoint{Host: host, Port: port}
+		p.Endpoint = profile.Endpoint{Host: host, Port: port}
 	}
 	for _, a := range allowed {
 		p.AllowedIPs = append(p.AllowedIPs, netip.MustParsePrefix(a))

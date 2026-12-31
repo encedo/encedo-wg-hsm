@@ -62,7 +62,7 @@ against real hardware, and the first one has taken a week.
 
 ## Which identity, and why the order is forced
 
-A device may hold several `WG:if:` records — N private keys, each with its own
+A device may hold several VPN profiles — N private keys, each with its own
 peers and its own configuration. The rule is the one §6.2 already applies to
 peers: **one is used without asking, several are offered as a choice.** Symmetry
 with a behaviour people already have is worth more here than any argument for a
@@ -129,12 +129,12 @@ a supplied key can be **checked against the identifier it claims**: offering a
 different key for a given identifier is a second-preimage attack on SHA-1, not a
 substitution. So the keys travel in `start` and the scope goes away.
 
-What does **not** travel is the records. The component searches for those itself,
-freshly, and that is the part worth stating plainly: a MAC authenticates a tree
-without saying which version of it is current, so an old configuration replayed
+What does **not** travel is the profile. The component searches for it itself,
+freshly, and that is the part worth stating plainly: an editable profile's MAC
+says nothing about which version of it is current, so an old profile replayed
 — from before a peer was removed, say — would verify perfectly well. A fresh
-search is the only thing that notices. Reading the identifiers and taking the
-keys is therefore not a halfway house; it is the split that keeps rollback out
+search is the only thing that notices. Reading the profile and taking the
+key is therefore not a halfway house; it is the split that keeps rollback out
 while dropping a credential.
 
 Search itself needs no token on a device with `allow_keysearch`, which is what
@@ -177,7 +177,7 @@ eavesdropper. Reconsider only for a channel the system cannot vouch for.
 Two rules follow:
 
 - **The privileged side does not trust the configuration it is handed** — it is
-  not handed one. It reads and authenticates the tree itself, which is what makes
+  not handed one. It reads and checks the profile itself, which is what makes
   it a monitor rather than something pretending to be one.
 - **It never becomes an ECDH oracle.** It holds a token; if any operation
   performed a device call on request, whoever reached the channel would obtain
@@ -204,7 +204,7 @@ how the previous one died.
 **Failover crosses the boundary as news, not as a question.** §6.4 v1 made it a
 dialogue because a terminal had a human in front of it; that was the PoC showing
 through, not a requirement. The component has nobody to ask and does not need
-anybody: the stored order *is* the priority (§3.1, PEER_REF), so it walks it and
+anybody: the stored order *is* the priority (the profile's peer order), so it walks it and
 reports what it did — which is §6.4 v2, promoted from "later" to what this
 architecture requires. Manual choice survives in the advanced mode as
 stop-and-start-with-this-peer, never as a mid-session prompt.

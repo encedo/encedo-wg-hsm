@@ -32,9 +32,9 @@ import (
 	hem "github.com/encedo/hem-sdk-go"
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
 	"github.com/encedo/encedo-wg-hsm/internal/paths"
 	"github.com/encedo/encedo-wg-hsm/internal/policy"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 	rt "github.com/encedo/encedo-wg-hsm/internal/runtime"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
 )
@@ -413,16 +413,8 @@ func (t *Tunnel) usePeer(peer *config.Peer) error {
 		return err
 	}
 
-	// In a tree the peer's key is in the device, so its static-static DH can be
-	// done with both operands inside. Recording that has to precede adding the
-	// peer, because adding it is what triggers the DH. A profile carries its
-	// peers' public keys and imports none, so its KIDs name nothing in the
-	// device and the DH goes by public key.
-	var pub device.NoisePublicKey
-	copy(pub[:], peer.PubKey[:])
-	if t.opts.Tree.Profile == nil {
-		t.hsm.AddPeerKID(pub, peer.KID)
-	}
+	// A profile carries its peers' public keys and imports none, so every DH
+	// goes to the device by public key; the peer's KID names nothing there.
 
 	plan, err := rt.PlanRouting([]rt.Peer{{
 		Endpoint:   peer.Endpoint.String(),
@@ -443,7 +435,7 @@ func (t *Tunnel) usePeer(peer *config.Peer) error {
 		if perr != nil {
 			return fail(session.Fail(session.KindNetwork, "endpoint %s resolved to %q: %v", peer.Endpoint, ep, perr))
 		}
-		wire.Endpoint = descr.Endpoint{IP: ap.Addr(), Port: ap.Port()}
+		wire.Endpoint = profile.Endpoint{IP: ap.Addr(), Port: ap.Port()}
 	}
 	uapi := uapiConfig(t.opts.Tree, &wire, psk)
 	if t.peer != nil {

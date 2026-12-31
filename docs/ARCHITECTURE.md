@@ -135,9 +135,9 @@ encedo-wg-hsm/
     ENCEDO-WG-CONFIGFREE-SPEC.md  # specification for the config-free client
     RELEASING.md                  # build, sign, package, in that order
   internal/
-    descr/                        # TLV codec; records are 128 B (size.go)
-    mac/                          # configuration MAC (self-ECDH, computed inside the HEM)
-    config/                       # load and authenticate the whole stored tree
+    profile/                      # the VPN profile codec (ETSWGC, at most 255 B)
+    config/                       # load and check a profile: locked by flags, editable by MAC
+    provision/                    # write a locked or an editable profile
     session/                      # auth, scoped tokens, and the state file
     tunnel/                       # the tunnel itself: handshake wait, failover walk, UAPI
     runtime/                      # the OS half, shared by both clients:

@@ -3,13 +3,10 @@ package provision
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 
 	hem "github.com/encedo/hem-sdk-go"
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
-	"github.com/encedo/encedo-wg-hsm/internal/handoff"
 	"github.com/encedo/encedo-wg-hsm/internal/policy"
 	"github.com/encedo/encedo-wg-hsm/internal/profile"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
@@ -24,9 +21,6 @@ import (
 // validateEditable is Validate for an editable profile: everything must fit,
 // a wrapped key and the MAC included.
 func (p Params) validateEditable() error {
-	if p.Adopt {
-		return session.Fail(session.KindUsage, "a profile imports no peer keys, so there is nothing to adopt")
-	}
 	prof := p.Profile()
 	for i := range prof.Peers {
 		if len(p.Peers[i].PubKey) != 32 {
@@ -46,7 +40,7 @@ func (p Params) validateEditable() error {
 // runEditable writes an editable profile: a key of mode ECDH_RAW (created, or
 // named with --kid), the pre-shared key wrapped per peer, the MAC, the descr.
 // Two approvals when it creates the key - the new key's keymgmt:use is the
-// device's answer to keymgmt:gen - as for the tree of records.
+// device's answer to keymgmt:gen.
 func runEditable(ctx context.Context, client *hem.Client, auth *session.Auth, p Params, notify func(string)) (res Result, cleanup Cleanup, err error) {
 	kid, created := p.KID, false
 	if kid == "" {
@@ -92,7 +86,7 @@ func runEditable(ctx context.Context, client *hem.Client, auth *session.Auth, p 
 
 	prof := p.Profile()
 	for i := range prof.Peers {
-		w, wErr := WrapPSK(ctx, client, useTok, kid, descr.KID(prof.Peers[i].PubKey[:]), p.PSK)
+		w, wErr := WrapPSK(ctx, client, useTok, kid, profile.KID(prof.Peers[i].PubKey[:]), p.PSK)
 		if wErr != nil {
 			return undo(wErr)
 		}
@@ -103,13 +97,7 @@ func runEditable(ctx context.Context, client *hem.Client, auth *session.Auth, p 
 	}
 	notify("Editable profile written to the HEM, identity key " + kid)
 
-	res = Result{IfKID: kid, PublicKey: base64.StdEncoding.EncodeToString(pub[:]), PeerCount: len(p.Peers)}
-	res.Server = handoff.Peer{PublicKey: res.PublicKey, Addresses: p.Addrs, Label: p.Label}
-	if p.PSKGenerated {
-		res.PSK = base64.StdEncoding.EncodeToString(p.PSK)
-		res.Server.PresharedKey = res.PSK
-	}
-	return res, cleanup, nil
+	return p.result(kid, pub[:]), cleanup, nil
 }
 
 // WriteProfile signs an editable profile inside the device, writes it as the

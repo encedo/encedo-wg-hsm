@@ -6,11 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
 )
-
-const peerKeyC = "PmcSQCFRJmFP8kbCC6IqTr8IQqmiWhBn8w1yzTQGpTA="
 
 func runCmd(t *testing.T, fn func([]string) error, stdin string, args ...string) (stdout string, err error) {
 	t.Helper()
@@ -44,166 +40,7 @@ func runCmd(t *testing.T, fn func([]string) error, stdin string, args ...string)
 	return string(out), err
 }
 
-// storedRefs reads the peer references out of the interface record the device
-// currently holds.
-func storedRefs(t *testing.T, f *fakeHEM) []descr.PeerRef {
-	t.Helper()
-	f.mu.Lock()
-	raw := f.stored[f.ifKID]
-	f.mu.Unlock()
-	rec, err := descr.DecodeInterface(raw)
-	if err != nil {
-		t.Fatalf("stored interface record: %v", err)
-	}
-	return rec.PeerRefs
-}
-
-func TestPeerAddResealsTheTree(t *testing.T) {
-	f, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
-	before := len(storedRefs(t, f))
-
-	if _, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
-		"-peer", "pubkey="+peerKeyC+",endpoint=192.0.2.5:51820,allowed-ips=10.9.0.0/24,label=third",
-	); err != nil {
-		t.Fatalf("peer add: %v", err)
-	}
-
-	refs := storedRefs(t, f)
-	if len(refs) != before+1 {
-		t.Fatalf("interface record has %d references, want %d", len(refs), before+1)
-	}
-	key, _ := base64.StdEncoding.DecodeString(peerKeyC)
-	if refs[len(refs)-1] != descr.MakePeerRef(key) {
-		t.Error("a new peer should land at the tail of the failover order")
-	}
-
-	// The whole tree is re-authenticated, so it must still verify.
-	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
-		t.Fatalf("the tree does not verify after peer add: %v", err)
-	}
-}
-
-func TestPeerAddFirstTakesPriority(t *testing.T) {
-	f, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
-
-	if _, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-first",
-		"-peer", "pubkey="+peerKeyC+",endpoint=192.0.2.5:51820,allowed-ips=10.9.0.0/24,label=preferred",
-	); err != nil {
-		t.Fatalf("peer add: %v", err)
-	}
-
-	key, _ := base64.StdEncoding.DecodeString(peerKeyC)
-	if storedRefs(t, f)[0] != descr.MakePeerRef(key) {
-		t.Error("--first should put the peer at the head of the failover order")
-	}
-}
-
-func TestPeerAddRejectsADuplicate(t *testing.T) {
-	_, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
-
-	_, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
-		"-peer", "pubkey="+peerKeyA+",endpoint=192.0.2.5:51820,allowed-ips=10.9.0.0/24",
-	)
-	if err == nil {
-		t.Fatal("adding a peer that is already configured must be rejected")
-	}
-	if !strings.Contains(err.Error(), "already in the configuration") {
-		t.Errorf("error should say the peer is already there, got: %v", err)
-	}
-}
-
-func TestPeerRemoveKeepsTheImportedKeyByDefault(t *testing.T) {
-	f, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
-
-	if _, err := runCmd(t, peerRemove, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-pubkey", peerKeyB,
-	); err != nil {
-		t.Fatalf("peer remove: %v", err)
-	}
-
-	refs := storedRefs(t, f)
-	if len(refs) != 1 {
-		t.Fatalf("interface record has %d references, want 1", len(refs))
-	}
-	// A peer record may be shared with another interface key, so dropping a
-	// reference must not destroy it.
-	f.mu.Lock()
-	_, stillThere := f.peerKeys[peerKID(mustKey(t, peerKeyB))]
-	f.mu.Unlock()
-	if !stillThere {
-		t.Error("the imported key should survive unless --delete-key was given")
-	}
-
-	if _, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure"); err != nil {
-		t.Fatalf("the tree does not verify after peer remove: %v", err)
-	}
-}
-
-func TestPeerRemoveRefusesTheLastPeer(t *testing.T) {
-	_, srv := newFakeHEM(t)
-	provisionWithPSK(t, srv.URL) // one peer only
-
-	_, err := runCmd(t, peerRemove, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure", "-pubkey", peerKeyA,
-	)
-	if err == nil {
-		t.Fatal("removing the only peer must be refused")
-	}
-	if !strings.Contains(err.Error(), "only peer") {
-		t.Errorf("error should explain why, got: %v", err)
-	}
-}
-
-func TestPeerUpdateChangesTheEndpoint(t *testing.T) {
-	f, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
-
-	if _, err := runCmd(t, peerUpdate, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
-		"-peer", "pubkey="+peerKeyA+",endpoint=198.51.100.9:51820,allowed-ips=10.0.0.0/24,label=hq",
-	); err != nil {
-		t.Fatalf("peer update: %v", err)
-	}
-
-	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
-	if err != nil {
-		t.Fatalf("the tree does not verify after peer update: %v", err)
-	}
-	if !strings.Contains(out, "peer.0.endpoint 198.51.100.9:51820") {
-		t.Errorf("the endpoint was not updated\n%s", out)
-	}
-	_ = f
-}
-
-// The point of the MAC is that a changed configuration stops verifying. A
-// maintenance command must therefore refuse to re-sign one, or it would launder
-// someone else's edit into an authentic configuration.
-func TestPeerRefusesToResealATamperedTree(t *testing.T) {
-	f, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
-	tamperPeerAllowedIPs(t, f, 0, "0.0.0.0/0")
-
-	_, err := runCmd(t, peerAdd, "",
-		"-hem", srv.URL, "-broker", srv.URL, "-insecure",
-		"-peer", "pubkey="+peerKeyC+",endpoint=192.0.2.5:51820,allowed-ips=10.9.0.0/24",
-	)
-	if err == nil {
-		t.Fatal("peer add must not re-sign a configuration that does not verify")
-	}
-	var ee *exitError
-	if !asExit(err, &ee) || ee.code != exitIntegrit {
-		t.Errorf("want exit code %d, got %v", exitIntegrit, err)
-	}
-}
-
-func TestWipeShowsAndDeletesEverything(t *testing.T) {
+func TestWipeShowsAndDeletesTheProfile(t *testing.T) {
 	f, srv := newFakeHEM(t)
 	provisionInto(t, srv.URL)
 
@@ -212,32 +49,42 @@ func TestWipeShowsAndDeletesEverything(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.deleted) != 3 {
-		t.Fatalf("deleted %v, want the identity key and both peers", f.deleted)
-	}
-	// Peers go first: an interface record pointing at a deleted peer refuses to
-	// start, which is a better state to be interrupted in than an orphan key.
-	if f.deleted[len(f.deleted)-1] != f.ifKID {
-		t.Errorf("the identity key should be deleted last, order was %v", f.deleted)
+	if len(f.deleted) != 1 || f.deleted[0] != f.ifKID {
+		t.Fatalf("deleted %v, want the profile's identity key", f.deleted)
 	}
 }
 
-func TestWipePeersOnlyKeepsTheIdentity(t *testing.T) {
+// A device provisioned by wg-hem 0.9.4 or earlier holds WG:if: and WG:pr:
+// keys that nothing reads any more; wipe still clears them, peers first.
+func TestWipeClearsWhatOldBuildsLeft(t *testing.T) {
 	f, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
+	f.leftovers = []leftover{
+		{kid: "00000000000000000000000000000001", label: "old identity", descr: []byte("WG:if:\x02...")},
+		{kid: "00000000000000000000000000000002", label: "old peer", descr: []byte("WG:pr:\x02...")},
+	}
 
-	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-insecure", "-yes", "-peers-only"); err != nil {
+	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-insecure", "-yes"); err != nil {
 		t.Fatalf("wipe: %v", err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, kid := range f.deleted {
-		if kid == f.ifKID {
-			t.Error("--peers-only must not delete the identity key")
-		}
+	if strings.Join(f.deleted, ",") != "00000000000000000000000000000002,00000000000000000000000000000001" {
+		t.Errorf("deleted %v, want the old peer and then the old identity", f.deleted)
 	}
-	if len(f.deleted) != 2 {
-		t.Errorf("deleted %v, want both peer keys", f.deleted)
+}
+
+func TestWipeKIDDeletesOneProfile(t *testing.T) {
+	f, srv := newFakeHEM(t)
+	provisionInto(t, srv.URL)
+	f.leftovers = []leftover{{kid: "00000000000000000000000000000002", label: "old peer", descr: []byte("WG:pr:\x02")}}
+
+	if _, err := runCmd(t, cmdWipe, "", "-hem", srv.URL, "-broker", srv.URL, "-insecure", "-yes", "-kid", f.ifKID); err != nil {
+		t.Fatalf("wipe --kid: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.deleted) != 1 || f.deleted[0] != f.ifKID {
+		t.Errorf("deleted %v, want only %s", f.deleted, f.ifKID)
 	}
 }
 
@@ -264,14 +111,14 @@ func TestWipeNeedsTheTypedConfirmation(t *testing.T) {
 	f.mu.Lock()
 	deleted = len(f.deleted)
 	f.mu.Unlock()
-	if deleted != 3 {
-		t.Errorf("deleted %d keys, want 3", deleted)
+	if deleted != 1 {
+		t.Errorf("deleted %d keys, want 1", deleted)
 	}
 }
 
-// Wiping has to work on a configuration that does not verify - that is one of
-// the states an operator most needs to clear.
-func TestWipeWorksOnATamperedTree(t *testing.T) {
+// Wiping has to work on a profile that does not verify - that is one of the
+// states an operator most needs to clear.
+func TestWipeWorksOnATamperedProfile(t *testing.T) {
 	f, srv := newFakeHEM(t)
 	provisionInto(t, srv.URL)
 	tamperPeerAllowedIPs(t, f, 0, "0.0.0.0/0")
@@ -281,8 +128,8 @@ func TestWipeWorksOnATamperedTree(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.deleted) != 3 {
-		t.Errorf("deleted %v, want everything", f.deleted)
+	if len(f.deleted) != 1 {
+		t.Errorf("deleted %v, want the profile", f.deleted)
 	}
 }
 

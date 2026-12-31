@@ -218,18 +218,15 @@ wg-hsm/
     ENCEDO-WG-CONFIGFREE-SPEC.md  <- spec for the config-free client (wg-hem)
 
   internal/                       <- shared by both CLIs
-    profile/                      <- the locked VPN profile (since 0.9.5, the default):
-                                     the whole configuration in the identity key's own
-                                     descr, "ETSWGC" + v1 + the TLV of docs/WG-CONFIG-TLV.md,
-                                     at most 255 B, written once by keymgmt/create with
-                                     mode ECDH_RAW,DESCR_RO (firmware 1.4) and read-only
-                                     after. config/locked.go loads it into the same Tree.
-    descr/                        <- TLV codec for the descr records (spec §3),
-                                     128 B (firmware 1.3+). The record length is
-                                     inside the MAC, so a tree written for the old
-                                     64 B firmware cannot be read - re-provision.
-    mac/                          <- canonical message + Sign/Verify (spec §4)
-    config/                       <- load + authenticate the whole tree (spec §6.2)
+    profile/                      <- the VPN profile, the only configuration format since
+                                     0.9.6: the whole configuration in the identity key's
+                                     own descr, "ETSWGC" + v1 + the TLV of
+                                     docs/WG-CONFIG-TLV.md, at most 255 B. Locked (mode
+                                     ECDH_RAW,DESCR_RO, written once by keymgmt/create) or
+                                     editable (ECDH_RAW, written by update, trailing MAC).
+                                     Also Endpoint and KID (peers are not device keys).
+    config/                       <- load + check a profile into a Tree (locked.go: flags
+                                     for a locked one, the device MAC for an editable one)
     runtime/                      <- the OS half of bringing an interface up (spec §9):
                                      hsm.go holds the handshake ECDH path shared by both
                                      clients -- the retry policy is the tunnel's failure
@@ -265,10 +262,11 @@ wg-hsm/
                                      DNS; removes the interface itself only when the owner
                                      is gone or will not go, and says so.
       status.go                   <- state + UAPI (handshake, transfer) + hmac/verify
-      provision.go                <- write a configuration into the HEM (spec §6.1)
-      verify.go                   <- read it back, check the MAC, dump it (spec §10.3)
-      peer.go                     <- peer add|remove|update, re-MACs the tree
-      wipe.go                     <- delete the WG:* records (typed confirmation)
+      provision.go                <- write a profile into the HEM (spec §6.1)
+      verify.go                   <- read it back, check it, dump it (spec §10.3)
+      peer.go, peer_profile.go    <- peer add|remove|update on an editable profile
+      wipe.go                     <- delete the profiles, and keys left by 0.9.4 and
+                                     earlier (WG:if:/WG:pr:), typed confirmation
       peerspec.go                 <- --peer flag parsing
       session.go                  <- shared device flags, connect + load
       auth.go                     <- one passphrase, several scoped tokens
@@ -289,8 +287,9 @@ push and uploads nothing. A `v*` tag runs `release.yml`, which signs Windows
 behind a reviewer and fills a draft GitHub Release; publishing it is by hand.
 Firmware 1.4 is required for the default, a locked profile (`DESCR_RO`, 255 B
 descr; firmware 1.4.0 ships with Encedo WG 1.0); `provision --editable` writes the
-same record on a key whose descr stays writable, under a device MAC; the hidden
-`--tree` writes the older tree of records, which needs 1.3. Either way the identity key is of mode
+same record on a key whose descr stays writable, under a device MAC. The tree of
+records of 0.9.4 and earlier (WG:if:/WG:pr:) was removed for 0.9.6 (owner,
+2026-12-31): not written, not read. Either way the identity key is of mode
 `ECDH_RAW` (see "Important technical facts"). See `docs/RELEASING.md`.
 
 **Tested end to end on 2026-08-11, Linux arm64 client to a stock server.** The
@@ -439,8 +438,7 @@ let it end. With no terminal and no phone the session still just ends.
   a permission problem and is not one. Measured: the same key with the same scope gives
   200 while it is in the repository and 406 once deleted, and the scope is irrelevant to
   which of the two comes back. Treating only 404 as absence is what broke provisioning in
-  `195f5d2`; `adopt.go` now accepts both. Anything that asks the device whether a key
-  exists has to know this.
+  `195f5d2`. Anything that asks the device whether a key exists has to know this.
 - Scopes are not interchangeable and each names what it permits: `keymgmt:get` reads a
   public key, `keymgmt:use:<KID>` grants use of that one key, `keymgmt:upd` changes a
   descr, `keymgmt:del` removes a key. Provisioning holds the first three and asks for the
@@ -449,8 +447,9 @@ let it end. With no terminal and no phone the session still just ends.
   one approval.** Each command lists what it will need in `session.Device.Expect`,
   and the first token request carries all of it; the loader asks for
   `keymgmt:use:<identity>` first so it leads the array and the phone shows the key's
-  label. `up`, `verify` and `peer` are one approval; `provision` is two, because a
-  new key's KID is the device's answer to `keymgmt:gen`. A phone may approve part of
+  label. `up`, `verify`, `peer` and a locked `provision` are one approval;
+  `provision --editable` is two, because a new key's KID is the device's answer to
+  `keymgmt:gen` and its MAC needs that key's `use` scope. A phone may approve part of
   a request: the token says what it holds and `Auth` refuses one without the scope
   asked for. Before any push, `Connect` searches anonymously for the key the
   Authenticator app leaves when paired (descr prefix `EXTAID`, as encedo-oidc does);
@@ -492,11 +491,11 @@ let it end. With no terminal and no phone the session still just ends.
   trailing MAC (0x7F, device HMAC over "ETSWGC-MAC-v1"||pub||record), verified in
   the device on every load (`config.VerifyProfile`); `peer add/remove/update`
   rewrite it in place (`cmd/wg-hem/peer_profile.go`, `provision.WriteProfile`),
-  same key. The old tree of records is written only with the hidden `--tree`.
+  same key. The tree of records is gone since 0.9.6 (`wipe` still deletes its keys).
   The window's New VPN profile page (newprofile.go) does both kinds; an import
   fills it from the file. The profile magic is 6 bytes because an
-  anonymous search needs a prefix of at least 6. `TestHEMLocked` (hemci) runs
-  only on firmware 1.4.
+  anonymous search needs a prefix of at least 6. `TestHEMLocked` and
+  `TestHEMEditable` (hemci) skip before firmware 1.4.
 - **Only firmware 1.3 and only identity keys of mode `ECDH_RAW`** (DEV-520;
   owner's decision 2026-12-11, old test keys are deleted). WireGuard needs the
   raw X25519 secret - Noise runs its own HKDF over BLAKE2s, so the device's

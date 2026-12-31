@@ -9,7 +9,6 @@ import (
 	hem "github.com/encedo/hem-sdk-go"
 
 	"github.com/encedo/encedo-wg-hsm/internal/config"
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
 	"github.com/encedo/encedo-wg-hsm/internal/profile"
 	"github.com/encedo/encedo-wg-hsm/internal/provision"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
@@ -89,7 +88,7 @@ func peerAddProfile(ctx context.Context, client *hem.Client, auth *session.Auth,
 		if err != nil {
 			return err
 		}
-		if peers[idx].PSKWrapped, err = provision.WrapPSK(ctx, client, useTok, tree.IfKID, descr.KID(p.PubKey), pskBytes); err != nil {
+		if peers[idx].PSKWrapped, err = provision.WrapPSK(ctx, client, useTok, tree.IfKID, profile.KID(p.PubKey), pskBytes); err != nil {
 			return err
 		}
 	}
@@ -151,7 +150,7 @@ func peerUpdateProfile(ctx context.Context, client *hem.Client, auth *session.Au
 		if err != nil {
 			return err
 		}
-		if wrapped, err = provision.WrapPSK(ctx, client, useTok, tree.IfKID, descr.KID(p.PubKey), pskBytes); err != nil {
+		if wrapped, err = provision.WrapPSK(ctx, client, useTok, tree.IfKID, profile.KID(p.PubKey), pskBytes); err != nil {
 			return err
 		}
 	}

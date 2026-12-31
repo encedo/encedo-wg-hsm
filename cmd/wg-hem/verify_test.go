@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/encedo/encedo-wg-hsm/internal/descr"
+	"github.com/encedo/encedo-wg-hsm/internal/profile"
 )
 
 func mustPrefixes(t *testing.T, cidrs ...string) []netip.Prefix {
@@ -45,11 +45,11 @@ func runVerify(t *testing.T, args ...string) (stdout string, err error) {
 }
 
 // provisionInto runs a provisioning pass so the fake device holds a real,
-// self-consistent tree for verify to read back.
+// self-consistent editable profile for verify to read back.
 func provisionInto(t *testing.T, srv string, extra ...string) {
 	t.Helper()
 	args := append([]string{
-		"-hem", srv, "-broker", srv, "-insecure", "-tree",
+		"-hem", srv, "-broker", srv, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-peer", "pubkey=" + peerKeyA + ",endpoint=203.0.113.1:51820,allowed-ips=10.0.0.0/24,keepalive=25,label=hq",
 		"-peer", "pubkey=" + peerKeyB + ",endpoint=vpn.example.com:51820,allowed-ips=0.0.0.0/0,label=backup",
@@ -59,11 +59,11 @@ func provisionInto(t *testing.T, srv string, extra ...string) {
 	}
 }
 
-// provisionWithPSK seeds a tree whose single peer carries a wrapped key.
+// provisionWithPSK seeds a profile whose single peer carries a wrapped key.
 func provisionWithPSK(t *testing.T, srv string) {
 	t.Helper()
 	if _, err := runProvision(t,
-		"-hem", srv, "-broker", srv, "-insecure", "-tree",
+		"-hem", srv, "-broker", srv, "-insecure", "-editable",
 		"-address", "10.0.0.7/32",
 		"-psk", "generate",
 		"-peer", "pubkey="+peerKeyA+",endpoint=203.0.113.1:51820,allowed-ips=0.0.0.0/0,label=hq",
@@ -85,13 +85,13 @@ func TestVerifyReadsBackWhatProvisionWrote(t *testing.T) {
 		"interface.kid " + f.ifKID,
 		"interface.pubkey " + base64.StdEncoding.EncodeToString(f.ifPub[:]),
 		"interface.address 10.0.0.7/32",
-		"interface.mtu 1420", // absent from the record, so the default applies
-		"peer.0.label hq",
+		"interface.mtu 1420", // absent from the profile, so the default applies
+		"interface.locked false",
+		"peer.0.kid " + profile.KID(mustKey(t, peerKeyA)),
 		"peer.0.endpoint 203.0.113.1:51820",
 		"peer.0.allowed-ips 10.0.0.0/24",
 		"peer.0.keepalive 25",
 		"peer.0.psk false",
-		"peer.1.label backup",
 		"peer.1.endpoint vpn.example.com:51820",
 	}
 	for _, line := range want {
@@ -100,10 +100,9 @@ func TestVerifyReadsBackWhatProvisionWrote(t *testing.T) {
 		}
 	}
 
-	// Peer order in the dump is the failover priority from the record, not
-	// whatever order the device happened to return the records in.
-	if strings.Index(out, "peer.0.label hq") > strings.Index(out, "peer.1.label backup") {
-		t.Error("peers are not in reference order")
+	// Peer order in the dump is the failover priority: the profile's order.
+	if strings.Index(out, "peer.0.endpoint 203.0.113.1") > strings.Index(out, "peer.1.endpoint vpn.example.com") {
+		t.Error("peers are not in the profile's order")
 	}
 }
 
@@ -129,54 +128,6 @@ func TestVerifyReportsATamperedRecord(t *testing.T) {
 	}
 }
 
-func TestVerifyRejectsAnAddedPeer(t *testing.T) {
-	f, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
-
-	// An extra peer record in the repository that the interface record does not
-	// reference. Loading must not quietly widen the set it authenticates.
-	extra, err := descr.Peer{
-		Endpoint:   descr.Endpoint{Host: "attacker.example", Port: 51820},
-		AllowedIPs: mustPrefixes(t, "0.0.0.0/0"),
-	}.Encode()
-	if err != nil {
-		t.Fatalf("encode: %v", err)
-	}
-	key, _ := base64.StdEncoding.DecodeString("PmcSQCFRJmFP8kbCC6IqTr8IQqmiWhBn8w1yzTQGpTA=")
-	f.mu.Lock()
-	f.imported = append(f.imported, importCall{kid: peerKID(key), label: "rogue", pubKey: key, descr: extra[:]})
-	f.peerKeys[peerKID(key)] = key
-	f.mu.Unlock()
-
-	out, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
-	if err != nil {
-		t.Fatalf("an unreferenced record must be ignored, not fatal: %v", err)
-	}
-	if strings.Contains(out, "rogue") {
-		t.Error("a peer the interface record does not reference must not appear in the configuration")
-	}
-	if strings.Count(out, "peer.") == 0 || strings.Contains(out, "peer.2.") {
-		t.Errorf("expected exactly the two referenced peers\n%s", out)
-	}
-}
-
-func TestVerifyFailsWhenAReferencedPeerIsGone(t *testing.T) {
-	f, srv := newFakeHEM(t)
-	provisionInto(t, srv.URL)
-
-	f.mu.Lock()
-	f.imported = f.imported[:1] // the interface record still references two
-	f.mu.Unlock()
-
-	_, err := runVerify(t, "-hem", srv.URL, "-broker", srv.URL, "-insecure")
-	if err == nil {
-		t.Fatal("a missing referenced peer must stop the check")
-	}
-	if !strings.Contains(err.Error(), "not in the device") {
-		t.Errorf("error should name the unresolved reference, got: %v", err)
-	}
-}
-
 func TestVerifyWithPSK(t *testing.T) {
 	_, srv := newFakeHEM(t)
 	provisionWithPSK(t, srv.URL)
@@ -195,22 +146,22 @@ func TestVerifyWithPSK(t *testing.T) {
 	}
 }
 
-// tamperPeerAllowedIPs rewrites a stored peer record in place, as an attacker
-// with write access to the key repository would.
+// tamperPeerAllowedIPs rewrites a peer of the stored profile in place, under
+// the old MAC, as somebody with keymgmt:upd alone could.
 func tamperPeerAllowedIPs(t *testing.T, f *fakeHEM, idx int, cidr string) {
 	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	rec, err := descr.DecodePeer(f.imported[idx].descr)
+	p, err := profile.Decode(f.stored[f.ifKID])
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	rec.AllowedIPs = mustPrefixes(t, cidr)
-	enc, err := rec.Encode()
+	p.Peers[idx].AllowedIPs = mustPrefixes(t, cidr)
+	enc, err := p.Encode()
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	f.imported[idx].descr = enc[:]
+	f.stored[f.ifKID] = enc
 }
 
 func TestVerifyNeedsNoTokenWhenSearchIsOpen(t *testing.T) {

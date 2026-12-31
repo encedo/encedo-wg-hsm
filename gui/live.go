@@ -149,7 +149,7 @@ func (s *liveSession) Connect(ctx context.Context, kid string, passphrase []byte
 		return fail(err)
 	}
 
-	// Read and check the whole tree here as well as in the component. It is one
+	// Read and check the profile here as well as in the component. It is one
 	// device round trip, and it buys the person a legible refusal before
 	// anything privileged is asked to do anything - a configuration that does
 	// not authenticate should not first become a failed tunnel.
@@ -194,17 +194,13 @@ func (s *liveSession) Connect(ctx context.Context, kid string, passphrase []byte
 	return nil
 }
 
-// publicKeys is what spares the component a keymgmt:get token: it already has
-// the identifiers from its own search, and a key is checked against the
-// identifier it claims.
+// publicKeys is what spares the component a keymgmt:get token: it reads the
+// profile itself, and the identity's public key is checked against the KID it
+// claims. A profile's peers carry their public keys in the profile.
 func publicKeys(tree *config.Tree) map[string]string {
-	keys := map[string]string{
+	return map[string]string{
 		tree.IfKID: base64.StdEncoding.EncodeToString(tree.IfPubKey[:]),
 	}
-	for _, p := range tree.Peers {
-		keys[p.KID] = base64.StdEncoding.EncodeToString(p.PubKey[:])
-	}
-	return keys
 }
 
 // consume turns what the component says into what the window draws, until the
@@ -731,11 +727,8 @@ func importFailure(err error, c provision.Cleanup) error {
 	switch {
 	case c.RemovalErr != nil:
 		return fmt.Errorf("%w\n\nThe key it created (%s) could not be removed either: %v. "+
-			"It carries no configuration record, so it has to be deleted by key id.",
+			"It carries no profile, so it has to be deleted by key id.",
 			err, c.IdentityKID, c.RemovalErr)
-	case c.IdentityRemoved && c.ImportedPeers > 0:
-		return fmt.Errorf("%w\n\nThe identity key it created was removed, but %d peer key(s) "+
-			"were written before it failed and are still there.", err, c.ImportedPeers)
 	case c.IdentityRemoved:
 		return fmt.Errorf("%w\n\nNothing was left behind: the key it created was removed.", err)
 	}
