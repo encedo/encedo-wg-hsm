@@ -289,7 +289,8 @@ push and uploads nothing. A `v*` tag runs `release.yml`, which signs Windows
 behind a reviewer and fills a draft GitHub Release; publishing it is by hand.
 Firmware 1.4 is required for the default, a locked profile (`DESCR_RO`, 255 B
 descr; firmware 1.4.0 ships with Encedo WG 1.0); `provision --editable` writes the
-older tree of records, which needs 1.3. Either way the identity key is of mode
+same record on a key whose descr stays writable, under a device MAC; the hidden
+`--tree` writes the older tree of records, which needs 1.3. Either way the identity key is of mode
 `ECDH_RAW` (see "Important technical facts"). See `docs/RELEASING.md`.
 
 **Tested end to end on 2026-08-11, Linux arm64 client to a stock server.** The

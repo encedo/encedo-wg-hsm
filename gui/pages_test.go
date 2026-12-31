@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
 )
 
@@ -161,4 +163,50 @@ func TestConnectingNamesTheProfile(t *testing.T) {
 	if got := u.stateLine(u.latest); !strings.Contains(got, "Connected to Lab") {
 		t.Errorf("heading %q", got)
 	}
+}
+
+// TestFormsNeedNoScrolling: the pages are scrollable so that a large font
+// still works, but at the default size the New VPN profile page and the
+// settings show everything they hold - a scroll bar there hid half the
+// profile (owner, 2026-12-31).
+func TestFormsNeedNoScrolling(t *testing.T) {
+	fits := func(name string, u *ui) {
+		t.Helper()
+		s := findScroll(u.win.Content())
+		if s == nil {
+			t.Fatalf("%s: no scroll container", name)
+		}
+		if need, have := s.Content.MinSize().Height, s.Size().Height; need > have {
+			t.Errorf("%s needs %.0f px of height, the window gives it %.0f", name, need, have)
+		}
+	}
+	u := newImportUI(t)
+	u.render(Event{State: Ready})
+	u.previewImport("Firmowa-HEM.conf", strings.NewReader(demoConf))
+	fits("new profile, locked", u)
+	u.form.kind.SetSelected(kindEditable)
+	u.setPage(u.newProfilePage())
+	fits("new profile, editable", u)
+	u.closeNewProfile()
+	u.openNewProfile(nil, "")
+	fits("new profile, by hand", u)
+	u.closeNewProfile()
+
+	u.render(Event{State: NoModule, HEM: "https://appliance.branch-office.example.com:8443"})
+	u.openSettings()
+	fits("settings", u)
+}
+
+func findScroll(o fyne.CanvasObject) *container.Scroll {
+	if s, ok := o.(*container.Scroll); ok {
+		return s
+	}
+	if c, ok := o.(*fyne.Container); ok {
+		for _, k := range c.Objects {
+			if s := findScroll(k); s != nil {
+				return s
+			}
+		}
+	}
+	return nil
 }

@@ -48,7 +48,8 @@ const Magic = "ETSWGC"
 // tag set means a new version: a decoder refuses tags it does not know.
 const Version = 0x01
 
-// MaxSize is the largest descr the device stores (firmware 1.4, DEV-548).
+// MaxSize is the largest descr the device stores (firmware 1.4, DEV-548):
+// 255 = 0xFF, not 256 (owner, 2026-12-31; 256 gets a 400 from 1.4.0-sim).
 const MaxSize = 255
 
 const headerLen = len(Magic) + 1

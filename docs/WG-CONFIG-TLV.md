@@ -43,7 +43,7 @@ standalone blob in two ways:
   device answers an anonymous key search only for a `descr` prefix of at least
   6 bytes, and that search is what lets a window list the profiles before
   anybody logs in. Like the standalone blob, no terminator and no padding; at
-  most 255 B in all.
+  most 255 B in all (firmware 1.4; 256 is refused).
 - **Subset.** Only what the client applies: interface `0x01`-`0x05`, `0x07`;
   peer `0x30`, `0x10`-`0x15`. `PRIVATE_KEY` and `PSK` never belong in a
   module's description, and the `wg-quick` extras (`0x09`-`0x0F`, `0x20`) are

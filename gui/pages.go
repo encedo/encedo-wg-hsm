@@ -24,10 +24,13 @@ import (
 )
 
 // The window: one size in every state, and the margin around what it holds.
-// TestPagesFitTheWindow checks every page against it with the longest message.
+// TestPagesFitTheWindow checks every page against it with the longest message,
+// and TestFormsNeedNoScrolling that the New VPN profile page and the settings
+// show all of themselves: 660 rather than hem-ssh-agent's 520, which left the
+// profile page a scroll bar (owner, 2026-12-31).
 const (
 	windowWidth  = 460 * uiScale
-	windowHeight = 520 * uiScale
+	windowHeight = 660 * uiScale
 	margin       = 12 * uiScale
 )
 

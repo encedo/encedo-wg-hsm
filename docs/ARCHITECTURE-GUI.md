@@ -10,7 +10,7 @@ platforms makes of that. It does not describe the interface itself.
 ## The window since 0.9.5
 
 The look and layout of hem-ssh-agent's window, itself taken from Encedo Bridge
-(owner, 2026-12-31): one size in every state (460 x 520), a heading with the
+(owner, 2026-12-31): one size in every state (460 x 660; hem-ssh-agent's 520 left the New VPN profile page a scroll bar), a heading with the
 state's icon and the HEM's host in grey under it, a card with the list - the
 module's **VPN profiles** here, where the agent lists keys - and a footer with
 Settings and About as icons on the left, the message on one line in the middle,
