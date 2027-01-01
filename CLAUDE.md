@@ -218,6 +218,9 @@ wg-hsm/
     ENCEDO-WG-CONFIGFREE-SPEC.md  <- spec for the config-free client (wg-hem)
 
   internal/                       <- shared by both CLIs
+    version/                      <- the release number; latest.go asks GitHub for the
+                                     newest release, only for the window's Settings >
+                                     New versions (off by default, gui/update.go)
     profile/                      <- the VPN profile, the only configuration format since
                                      0.9.6: the whole configuration in the identity key's
                                      own descr, "ETSWGC" + v1 + the TLV of

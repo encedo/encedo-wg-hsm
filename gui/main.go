@@ -25,6 +25,7 @@ import (
 
 	"github.com/encedo/encedo-wg-hsm/internal/ipc"
 	"github.com/encedo/encedo-wg-hsm/internal/session"
+	"github.com/encedo/encedo-wg-hsm/internal/version"
 )
 
 // defaultHEM is where a personal appliance answers, the same constant the
@@ -136,9 +137,12 @@ type ui struct {
 
 	// Settings: the address the module is looked for at, the appearance, and
 	// the diagnostics the old Advanced panel held.
-	hemEntry *widget.Entry
-	look     *widget.Select
-	advText  *widget.Label
+	hemEntry  *widget.Entry
+	look      *widget.Select
+	updateBox *widget.Check // look for new versions
+	advText   *widget.Label
+
+	updates // a newer version (update.go)
 
 	// The tray: its menu, rebuilt only when what it says changes, and the
 	// icon it shows.
@@ -246,6 +250,8 @@ func main() {
 	}
 	u.installTray()
 	u.installCloseIntercept()
+	u.lookup = version.Latest
+	go u.watchVersion()
 
 	go u.consume()
 	go u.tickCountdown()
@@ -279,6 +285,8 @@ func (u *ui) build() {
 			u.app.Settings().SetTheme(th)
 		}
 	}
+
+	u.updateBox = widget.NewCheck("", nil)
 
 	u.advText = widget.NewLabel("")
 	u.advText.TextStyle = fyne.TextStyle{Monospace: true}

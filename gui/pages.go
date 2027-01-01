@@ -62,6 +62,7 @@ func (u *ui) setPage(c fyne.CanvasObject) {
 func (u *ui) openSettings() {
 	u.page = pageSettings
 	u.hemEntry.SetText(rememberedHEM(u.app.Preferences().StringWithFallback(prefHEM, defaultHEM)))
+	u.updateBox.SetChecked(u.wantsUpdates())
 	u.setPage(u.settingsPage())
 }
 
@@ -240,6 +241,9 @@ func (u *ui) mainPage() fyne.CanvasObject {
 	e := u.latest
 	head := container.NewBorder(nil, nil, widget.NewIcon(stateIcon(e.State)), nil, heading(u.stateLine(e)))
 	body := vbox(head, mutedLine(u.subLine(e)))
+	if l := u.newerLink(fyne.TextAlignLeading); l != nil {
+		body.Add(l)
+	}
 
 	ready := e.State == Ready
 	switch {
@@ -367,9 +371,12 @@ func oneLine(s string) string {
 func (u *ui) settingsPage() fyne.CanvasObject {
 	hint := muted("Where the HEM answers. A personal one is at " + defaultHEM + "; an enterprise one is wherever its administrator put it.")
 	hint.SizeName = theme.SizeNameCaptionText
+	updHint := muted("Ask GitHub once a day and tell me. Nothing is installed by itself.")
+	updHint.SizeName = theme.SizeNameCaptionText
 	fields := container.New(layout.NewFormLayout(),
 		bold("HEM address"), container.New(layout.NewCustomPaddedVBoxLayout(-theme.Padding()), u.hemEntry, hint),
 		bold("Appearance"), u.look,
+		bold("New versions"), container.New(layout.NewCustomPaddedVBoxLayout(-theme.Padding()), u.updateBox, updHint),
 	)
 	diag := vbox(bold("Diagnostics"), u.advText)
 	if u.faked {
@@ -383,6 +390,9 @@ func (u *ui) settingsPage() fyne.CanvasObject {
 	body := vbox(heading("Settings"), fields, gap(theme.Padding()), widget.NewSeparator(), diag)
 	save := primary("Save", func() {
 		u.applyHEM(u.hemEntry.Text)
+		if u.updateBox.Checked != u.wantsUpdates() {
+			u.setUpdates(u.updateBox.Checked)
+		}
 		u.closeSettings()
 	})
 	cancel := widget.NewButton("Cancel", u.closeSettings)
@@ -396,7 +406,7 @@ var projectURL = &url.URL{Scheme: "https", Host: "github.com", Path: "/encedo/en
 
 // about says what this program is: its version, the commit it was built from
 // and who makes it, as hem-ssh-agent and Encedo Bridge do. The only place the
-// version is shown.
+// version is shown, with a link to a newer one when Settings asks for that.
 func (u *ui) about() {
 	release := ipc.Current().Release
 	number, commit, _ := strings.Cut(release, "+")
@@ -410,13 +420,16 @@ func (u *ui) about() {
 	if commit != "unknown" {
 		commitURL.Path += "/commit/" + strings.TrimSuffix(commit, "-dirty")
 	}
-	var pop *widget.PopUp
-	pop = u.modal(lockIcon, windowTitle, []fyne.CanvasObject{
-		centred(widget.NewLabel("Version " + number)),
+	body := []fyne.CanvasObject{centred(widget.NewLabel("Version " + number))}
+	if l := u.newerLink(fyne.TextAlignCenter); l != nil {
+		body = append(body, l)
+	}
+	body = append(body,
 		widget.NewHyperlinkWithStyle("Commit "+commit, &commitURL, fyne.TextAlignCenter, fyne.TextStyle{}),
 		centred(widget.NewLabel("RKV sp. z o.o.")),
-		widget.NewHyperlinkWithStyle("rkv.pl", &url.URL{Scheme: "https", Host: "rkv.pl"}, fyne.TextAlignCenter, fyne.TextStyle{}),
-	}, widget.NewButton("Close", func() { pop.Hide() }))
+		widget.NewHyperlinkWithStyle("rkv.pl", &url.URL{Scheme: "https", Host: "rkv.pl"}, fyne.TextAlignCenter, fyne.TextStyle{}))
+	var pop *widget.PopUp
+	pop = u.modal(lockIcon, windowTitle, body, widget.NewButton("Close", func() { pop.Hide() }))
 	pop.Show()
 }
 
