@@ -285,7 +285,7 @@ wg-hsm/
 
 ## Implementation status
 
-Release 0.9.5. Both clients build for six platforms; CI tests them on every
+Release 0.9.6. Both clients build for six platforms; CI tests them on every
 push and uploads nothing. A `v*` tag runs `release.yml`, which signs Windows
 behind a reviewer and fills a draft GitHub Release; publishing it is by hand.
 Firmware 1.4 is required for the default, a locked profile (`DESCR_RO`, 255 B

@@ -27,7 +27,8 @@ countdown shown (Cancel, Use password), without one the passphrase. Settings is
 a page of its own: the HEM address, the appearance (System, Light, Dark - kept
 in the preferences; `-theme` wins for one run), new versions (off by default),
 and the diagnostics the old Advanced panel held, with the stand-in's buttons.
-The version and the commit are in About only.
+The version and the commit are in About only. `TestPagesFitTheWindow` and `TestModalsFitTheWindow` measure
+every page and modal against the window, since it cannot grow.
 
 **New versions** (`gui/update.go`, `internal/version/latest.go`), as Encedo
 Bridge does them (owner, 2027-01-01). Off until turned on, because GitHub then
@@ -39,8 +40,7 @@ every day until it is installed, and a link to its release page on the main
 page and in About. Nothing is downloaded or installed. Only `x.y.z` or
 `x.y.z-rcN` is taken from the answer: it goes into a notification, which on
 Windows is a PowerShell script. A candidate is older than its release (0.9.5-rc2
-before 0.9.5), and a build whose version cannot be read is never told of one. `TestPagesFitTheWindow` and `TestModalsFitTheWindow` measure
-every page and modal against the window, since it cannot grow.
+before 0.9.5), and a build whose version cannot be read is never told of one.
 
 ## The rule that comes first
 
